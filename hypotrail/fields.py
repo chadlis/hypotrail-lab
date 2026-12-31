@@ -55,11 +55,4 @@ def numeric_field(study: Study, path: str) -> bool:
                     and any(metric == f.name for f in fields(Counts)))
         case ["groups", group, "lost_reasons", "no_answer" | "empty_message" | "no_choice"]:
             return group in study.groups
-        case [section, index, key] if index.isascii() and index.isdecimal():
-            values = {
-                "freezes": {"number"}, "runs": {"number"},
-                "earlier_results": {"freeze", "look", "low", "high"},
-                "by_hand": {"answers", "as_expected", "tries"},
-            }
-            return key in values.get(section, set())
     return False

@@ -1,10 +1,11 @@
+import json
 from math import sqrt
 from pathlib import Path
 from statistics import NormalDist
 
 import pytest
 
-from tests.support import Trial
+from tests.support import Trial, git
 
 
 def test_loss_boundary_and_probabilities(tmp_path: Path) -> None:
@@ -54,6 +55,8 @@ def reply(call, attempt):
 def test_too_many_lost_bypasses_sorting(tmp_path: Path) -> None:
     t = Trial(tmp_path)
     t.small()
+    t.plan["by_hand"] = [dict(name="gap", do="Calculate the lower gap.", before="report --release",
+                              files=["plan:comparisons.0.x"], proof=dict(kind="value", field="gap_range.0", tolerance=0))]
     t.start()
     provider = tmp_path / "lost.py"
     provider.write_text("""
@@ -82,6 +85,16 @@ def reply(call, attempt):
     assert data["groups"]["plain"]["cut"] == 4
     assert data["groups"]["note"]["lost_reasons"] == {"no_answer": 4}
     assert "model_wrong" not in data["groups"]["note"]
+
+    assert t.cli("next", expect="NEXT")["data"]["step"] == "release"
+    skipped = [dict(name="gap", kind="value", time=None, tries=0)]
+    assert data["by_hand"] == skipped
+    message = "gap: the report has no number for this step."
+    assert message in (t.work / "public/report.md").read_text()
+    t.cli("report", "--release", "--reason", "Loss check ended the study")
+    assert json.loads(git(t.remote, "show", "HEAD:by_hand.json")) == skipped
+    assert message in git(t.remote, "show", "HEAD:report.md")
+    assert not t.log("proofs")
 
 
 def test_pattern_fix_reuses_answers(tmp_path: Path) -> None:

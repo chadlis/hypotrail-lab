@@ -96,7 +96,7 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
         if answer is None:
             fields = {k: fields[k] for k in ("planned", "readable", "lost", "lost_reasons", "cut")}
         totals[group] = fields
-    return {
+    data: Json = {
         "result": result, "sentence": study.plan["sentences"][result],
         "look": answer.look if answer else None,
         "low": answer.low if answer else None, "high": answer.high if answer else None,
@@ -110,8 +110,9 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
         "freezes": [dict(number=f.number, reason=f.reason, seen=f.seen, changes=f.changes)
                     for f in state.freezes],
         "groups": totals,
-        "by_hand": Proofs(study, state).summary(),
     }
+    data["by_hand"] = Proofs(study, state, data).summary()
+    return data
 
 
 def markdown(study: Study, report: Json) -> str:
@@ -205,6 +206,8 @@ def markdown(study: Study, report: Json) -> str:
         elif step["kind"] == "examples":
             lines.append(f"{step['name']}: the author answered {step['answers']} examples before seeing "
                          f"the answers, {step['as_expected']} as expected.")
+        elif step["time"] is None:
+            lines.append(f"{step['name']}: the report has no number for this step.")
         else:
             lines.append(f"{step['name']}: the author's own number is the same as the report's.")
     lines.append(study.plan["sentences"]["date"])
@@ -231,8 +234,8 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
             raise Refusal("REASON_MISSING", "Explain why release is allowed now.")
         # Keep the final calculation intact. Release can add later proofs to the narrative.
         trail.preflight("release", reason=reason)
-        steps = Proofs(study, state).summary()
-        data = json.loads((trail.root / "report.json").read_bytes())
+        data = trail.final_report()
+        steps = Proofs(study, state, data).summary()
         data["by_hand"] = steps
         reports = {"by_hand.json": (json.dumps(steps, indent=2) + "\n").encode(),
                    "report.md": markdown(study, data).encode()}

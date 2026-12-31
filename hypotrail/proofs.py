@@ -9,6 +9,7 @@ from decimal import Decimal
 from .fields import lookup
 from .privacy import check_blind, scan
 from .study import Json, Refusal, State, Study, append, now, rows
+from .trail import Trail
 
 
 def _digest(value: object) -> str:
@@ -16,15 +17,13 @@ def _digest(value: object) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _target(state: State, field: str) -> int | float | None:
-    if state.runs and state.runs[-1].final:
-        try:
-            report = json.loads((state.closed.parent / "public/report.json").read_bytes())
-            value = lookup(report, field)
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-                return value
-        except (OSError, ValueError, LookupError, OverflowError):
-            pass
+def _target(report: Json, field: str) -> int | float | None:
+    try:
+        value = lookup(report, field)
+    except LookupError:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return value
     return None
 
 
@@ -42,13 +41,16 @@ class _Progress:
 
 
 class Proofs:
-    def __init__(self, study: Study, state: State) -> None:
+    def __init__(self, study: Study, state: State, report: Json | None = None) -> None:
         self.study = study
         self.state = state
         self.path = state.closed / "proofs.jsonl"
         history = rows(self.path)
         self.seq = len(history)
         self.steps: list[Json] = study.plan["by_hand"]
+        if report is None and state.runs and state.runs[-1].final:
+            report = Trail(state.closed.parent, study).final_report()
+        self.has_report = report is not None
         self.progress: dict[str, _Progress] = {}
         for step in self.steps:
             name, proof = step["name"], step["proof"]
@@ -60,7 +62,7 @@ class Proofs:
             hashes = {p: _digest(lookup(study.plan, p[5:]) if p.startswith("plan:") else study.files[p])
                       for p in sorted(files)}
             stamps: Json = {"step": _digest(step), "files": hashes}
-            target = _target(state, proof["field"]) if proof["kind"] == "value" else None
+            target = _target(report, proof["field"]) if proof["kind"] == "value" and report is not None else None
             if target is not None:
                 stamps["target"] = _digest(target)
             saved = [r for r in history if r["step"] == name and r["fingerprints"] == stamps]
@@ -77,12 +79,12 @@ class Proofs:
 
     def _completion(self, step: Json) -> Json | None:
         progress = self.progress[step["name"]]
-        if not progress.saved or self.left(step):
-            return None
         if step["proof"]["kind"] == "value":
+            if self.has_report and progress.target is None:
+                return {"time": None}
             return next((r for r in reversed(progress.saved)
                          if progress.matches(r["value"], step["proof"]["tolerance"])), None)
-        return progress.saved[-1]
+        return progress.saved[-1] if progress.saved and not self.left(step) else None
 
     def done(self, step: Json) -> bool:
         return self._completion(step) is not None

@@ -102,6 +102,14 @@ class Trail:
         if repairs and self._git("status", "--porcelain", "--ignored"):
             raise Refusal("SECRET", "Cannot verify changes in the trail.")
 
+    def final_report(self) -> Json:
+        """Read the committed report even if a working copy is edited or cut."""
+        try:
+            report: Json = json.loads(self._bytes("cat-file", "blob", "HEAD:report.json"))
+            return report
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise Refusal("SECRET", "Cannot verify the final report in the trail.") from None
+
     def recorded(self, journal: Path) -> bool:
         """A last label can reach disk before Git even creates the sort commit."""
         salt = (self.closed / "salt.txt").read_bytes()

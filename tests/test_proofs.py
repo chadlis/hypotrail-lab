@@ -3,12 +3,23 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.support import Trial, git
 
 
 def word(name: str, before: str) -> dict[str, Any]:
     return dict(name=name, do=f"Review the {name}.", before=before,
                 files=["plan:prediction.text"], proof={"kind": "word"})
+
+
+@pytest.mark.parametrize("field", ["runs.5.number", "freezes.0.number", "earlier_results.0.low", "by_hand.0.tries"])
+def test_value_proof_rejects_history_fields(tmp_path: Path, field: str) -> None:
+    t = Trial(tmp_path, guided=True)
+    step = t.plan["by_hand"][-1]
+    step["proof"]["field"] = field
+    t.save()
+    assert step["name"] in t.cli("check", expect="PLAN_INCOMPLETE")["message"]
 
 
 def test_only_changed_proofs_reopen(tmp_path: Path) -> None:
@@ -164,6 +175,10 @@ def check_release(t: Trial, steps: list[dict[str, Any]]) -> None:
     key = t.log("labels")[4]["record_id"]
     group = next(r["group"] for r in t.log("records") if r["record_id"] == key)
     lower = 0.25 if group == "plain" else -0.25
+    # Editing the public copy must not change the answer to the proof.
+    edited = t.public()
+    edited["gap_range"][0] = 1
+    (public / "report.json").write_text(json.dumps(edited))
     assert "0.25" not in t.cli(*calculate, "1", expect="VALUE_DIFFERS")["message"]
     t.cli(*release, expect="STEP_MISSING")
     assert not (public / "by_hand.json").exists()
