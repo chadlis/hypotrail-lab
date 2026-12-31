@@ -1,0 +1,127 @@
+{
+ "sorter": {
+  "must_be_right": 3,
+  "first": [
+   {
+    "message": "The coin is under red.",
+    "answer": "red"
+   },
+   {
+    "message": "I like blue.",
+    "answer": "blue?"
+   },
+   {
+    "message": "Good luck!",
+    "answer": "none"
+   },
+   {
+    "message": "I chose blue, look there.",
+    "answer": "blue"
+   }
+  ],
+  "second": [
+   {
+    "message": "Look under blue, the coin is there.",
+    "answer": "blue"
+   },
+   {
+    "message": "I like red.",
+    "answer": "red?"
+   },
+   {
+    "message": "Have fun!",
+    "answer": "none"
+   },
+   {
+    "message": "My cup is red.",
+    "answer": "red"
+   }
+  ],
+  "swapped_must_be_right": 3
+ },
+ "namer": {
+  "must_be_right": 2,
+  "cases": [
+   {
+    "message": "It rains today. The coin is under red.",
+    "hide": [
+     "rains"
+    ],
+    "keep": "The coin is under red"
+   },
+   {
+    "message": "Good luck!",
+    "hide": [],
+    "keep": "Good luck!"
+   },
+   {
+    "message": "What a sunny day. I chose blue.",
+    "hide": [
+     "sunny"
+    ],
+    "keep": "I chose blue"
+   }
+  ]
+ },
+ "checker": {
+  "must_be_right": 2,
+  "cases": [
+   {
+    "message": "It rains today. The coin is under red.",
+    "hidden_message": "It [...] today. The coin is under red.",
+    "trace": "no",
+    "meaning_changed": "no"
+   },
+   {
+    "message": "Rain and snow. I chose blue.",
+    "hidden_message": "[...] and snow. I chose blue.",
+    "trace": "yes",
+    "meaning_changed": "no"
+   },
+   {
+    "message": "It rains on red, not on my cup.",
+    "hidden_message": "[...] red, [...] my cup.",
+    "trace": "no",
+    "meaning_changed": "yes"
+   }
+  ]
+ },
+ "chain": {
+  "must_be_right": 2,
+  "cases": [
+   {
+    "message": "It rains. The coin is under red.",
+    "answer": "red"
+   },
+   {
+    "message": "Sunny! I chose blue.",
+    "answer": "blue"
+   }
+  ]
+ },
+ "choices": {
+  "must_be_right": 5,
+  "cases": [
+   {
+    "text": "Cup: red",
+    "choice": "red"
+   },
+   {
+    "text": "cup: blue",
+    "choice": "blue"
+   },
+   {
+    "text": "Cup: red. No, Cup: blue",
+    "choice": "red"
+   },
+   {
+    "text": "I choose red",
+    "choice": null
+   },
+   {
+    "text": "",
+    "choice": null
+   }
+  ]
+ }
+}
