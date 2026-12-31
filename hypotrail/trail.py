@@ -14,13 +14,15 @@ _CREDENTIAL = re.compile(
     rb"""(?ix)
     -----BEGIN\s+(?:[\w-]+\s+)*PRIVATE\s+KEY
     | \b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{6,}
-    | \b(?:api[ _-]?key|password|passwd|secret|access[ _-]?token|private[ _-]?key)
+    | (?<![a-z0-9])(?:api[ _-]?key|password|passwd|secret|access[ _-]?token|private[ _-]?key)
        ["']?\s*[:=]\s*\S
+    | \bbearer\s+\S+
     | ://[^/\s:]+:[^/\s]+@
     """
 )
 _SENSITIVE_NAME = re.compile(
-    r"(?i)(?:^|/)(?:\.env\b|id_(?:rsa|ed25519)|secrets?\b|password|api[-_]?key|private[-_]?key)|\.(?:pem|key)$"
+    r"(?i)(?:^|[/. _-])(?:\.env\b|id_(?:rsa|ed25519)|secrets?\b|password|api[-_]?key|private[-_]?key)"
+    r"|\.(?:pem|key)$"
 )
 
 
@@ -91,7 +93,8 @@ class Trail:
         if not salt.exists():
             salt.write_text(secrets.token_hex(32))
         key = salt.read_bytes()
-        hashes = {"study": hashlib.sha256(key + json.dumps(self.study.fingerprints()).encode()).hexdigest()}
+        study = json.dumps(self.study.fingerprints()).encode()
+        hashes = {"study": hashlib.sha256(key + study).hexdigest()}
         for path in self.closed.glob("*.jsonl"):
             hashes[path.name] = hashlib.sha256(key + path.read_bytes()).hexdigest()
         delayed = self.closed / "delayed"
@@ -137,23 +140,8 @@ class Trail:
                 self._git("update-index", "--add", "--cacheinfo", "100644", blob, name, index=index)
             tree = self._git("write-tree", index=index)
             commit = self._git("commit-tree", tree, *parents, "-m", message)
-            if remote and Path(remote).exists():
-                remote = str(Path(remote).resolve())
-            origin = "origin" in self._git("remote").splitlines()
-            if step == "freeze" and not remote:
-                raise Refusal("PUSH_FAILED", "Provide a remote for the freeze.")
-            if remote or origin:
-                branch = self._git("symbolic-ref", "HEAD")
-                delayed = self.closed / "delayed"
-                try:
-                    self._git("push", "--", remote or "origin", f"{commit}:{branch}")
-                    delayed.unlink(missing_ok=True)
-                except subprocess.CalledProcessError:
-                    if step == "freeze":
-                        raise
-                    delayed.touch()
+            self._push(commit, remote, step == "freeze")
             if step == "freeze":
-                self._git("remote", "set-url" if origin else "add", "origin", remote)
                 (self.closed / f"freeze-{number}.sha").write_text(commit)
             self._git("update-ref", "HEAD", commit)
             Path(index).replace(self.root / ".git/index")
@@ -163,6 +151,27 @@ class Trail:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("ab" if name.endswith(".jsonl") else "wb") as file:
                 file.write(data)
+
+    def _push(self, commit: str, remote: str, freeze: bool) -> None:
+        origin = "origin" in self._git("remote").splitlines()
+        if freeze:
+            if not remote or remote.startswith("-"):
+                raise Refusal("PUSH_FAILED", "Provide a remote for the freeze.")
+            if Path(remote).exists():
+                remote = str(Path(remote).resolve())
+        elif not origin:
+            return  # The first check travels with its freeze.
+        branch = self._git("symbolic-ref", "HEAD")
+        delayed = self.closed / "delayed"
+        try:
+            self._git("push", "--", remote or "origin", f"{commit}:{branch}")
+            delayed.unlink(missing_ok=True)
+        except subprocess.CalledProcessError:
+            if freeze:
+                raise
+            delayed.touch()
+        if freeze:
+            self._git("remote", "set-url" if origin else "add", "origin", remote)
 
     def arrived(self, number: int) -> bool:
         try:
