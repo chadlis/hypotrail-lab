@@ -128,42 +128,36 @@ def scan(name: str, data: bytes, *, remote: bool = False) -> None:
         raise Refusal("SECRET", f"Possible credential in {name}.")
 
 
-def _answer_text(name: str, data: bytes) -> Iterator[tuple[str, str, bool]]:
-    """Yield the ID, decoded text and whether it is an answer. Metadata is never exempt."""
+def _reviewable_text(name: str, data: bytes) -> Iterator[tuple[str, str]]:
+    """Only answers and prompt text can be accepted. Always scan the remaining fields."""
     if name == "table.csv":
         for fields in csv.DictReader(io.StringIO(data.decode(), newline="")):
             shown = fields.pop("shown", "")
             scan(name, json.dumps(fields).encode())
-            yield fields["record_id"], shown, True
+            yield fields["record_id"], shown
     else:
         for line in data.splitlines():
             row = json.loads(line)
             texts = [row.pop("text", ""), row.pop("reasoning", "")]
-            # Answers can occur again in follow-ups and helper prompts.
-            messages = row.get("sent", row.get("messages", []))
-            if isinstance(messages, dict):
-                messages = messages.get("messages", [])
-            for message in messages:
-                yield row["call_id"], message.pop("content", ""), False
+            for field in ("messages", "sent"):
+                messages = row.get(field, [])
+                if isinstance(messages, dict):
+                    messages = messages.get("messages", [])
+                texts.extend(message.pop("content", "") for message in messages)
             scan(name, json.dumps(row).encode())
             for text in texts:
                 if text:
-                    yield row["call_id"], text, True
+                    yield row["call_id"], text
 
 
 def check_answers(files: dict[str, bytes], salt: bytes, accepted: set[str]) -> None:
     locations: dict[str, set[tuple[str, str]]] = {}
-    answers = set()
     for name in ("calls.jsonl", "table.csv"):
-        for key, text, raw in _answer_text(name, files.get(name, b"")):
+        for key, text in _reviewable_text(name, files.get(name, b"")):
             for words in _matches(text.encode()):
                 fingerprint = hashlib.sha256(salt + words).hexdigest()[:16]
                 locations.setdefault(fingerprint, set()).add((name, key))
-                if raw:
-                    answers.add(fingerprint)
-    if locations.keys() - answers:
-        raise Refusal("SECRET", "Possible credential in a call prompt outside the answers.")
-    if accepted - answers:
+    if accepted - locations.keys():
         raise Refusal("BAD_ARGUMENT", "An accepted fingerprint does not match this release.")
     found = []
     for fingerprint in sorted(locations.keys() - accepted):
@@ -171,4 +165,4 @@ def check_answers(files: dict[str, bytes], salt: bytes, accepted: set[str]) -> N
                               for name, key in sorted(locations[fingerprint])]
         found.append({"fingerprint": fingerprint, "places": places})
     if found:
-        raise Refusal("SECRET", "Review the indicated answers in the closed folder.", {"found": found})
+        raise Refusal("SECRET", "Review the indicated calls and records in the closed folder.", {"found": found})

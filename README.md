@@ -67,7 +67,8 @@ If release returns `SECRET` with `data.found`, use the listed call or record
 IDs to review the matches in `work/closed`. If every match is safe to
 publish, repeat the release command with `--accept FINGERPRINT` once for
 each fingerprint. The trail records the accepted fingerprints and reason.
-This option applies only to raw answers.
+You can accept matches in answers and in the prompts recorded under
+`messages` and `sent`. Matches in other call fields always block release.
 
 For Inspect's scripted mock, install `python -m pip install -e '.[inspect,test]'`
 and use `--provider inspect:mockllm/model` for both run and measure in a

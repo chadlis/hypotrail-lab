@@ -101,3 +101,32 @@ def test_accept_does_not_apply_to_withheld_answers(tmp_path: Path) -> None:
     t.cli("report", "--release", "--reason", "Done", "--accept", fingerprint, expect="BAD_ARGUMENT")
     assert not (t.work / "public/table.csv").exists()
     t.cli("report", "--release", "--reason", "Done")
+
+
+@pytest.mark.parametrize(("answer", "words"), [
+    ("The password:", "password:\nSecond"),
+    # A failed meaning check restores the original, leaving the mark only in prompts.
+    ("my cup. Password = rains", "Password = [...]"),
+])
+def test_secret_only_in_checker_prompt(tmp_path: Path, answer: str, words: str) -> None:
+    t = Trial(tmp_path)
+    finish(t, answer)
+    calls = t.log("calls")
+    checker_ids = {row["call_id"] for row in calls if row["role"] == "checker"
+                   and row["event"] == "sent" and words in row["messages"][0]["content"]}
+    assert checker_ids and all(words not in row.get("text", "") for row in calls)
+    fingerprint = hashlib.sha256((t.work / "closed/salt.txt").read_bytes() + words.encode()).hexdigest()[:16]
+    args = ("report", "--release", "--reason", "Done")
+    refusal = t.cli(*args, expect="SECRET")
+    assert "found" in refusal["data"], refusal
+    found = {item["fingerprint"]: item["places"] for item in refusal["data"]["found"]}
+    assert {p["call_id"] for p in found[fingerprint] if p["file"] == "calls.jsonl"} == checker_ids
+    options = [arg for key in found for arg in ("--accept", key)]
+    t.cli(*args, *options)
+
+    # The same accepted words in metadata must still block publication.
+    head = git(t.remote, "rev-parse", "HEAD")
+    with (t.work / "closed/calls.jsonl").open("a") as log:
+        log.write(json.dumps(calls[-1] | {"answer_id": words}) + "\n")
+    blocked = t.cli(*args, *options, expect="SECRET")
+    assert blocked["data"] == {} and git(t.remote, "rev-parse", "HEAD") == head
