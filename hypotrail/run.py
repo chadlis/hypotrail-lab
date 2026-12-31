@@ -57,6 +57,16 @@ def play(calls: Calls, game: Record) -> None:
     calls.ledger.release(record)
 
 
+def new_run_problems(study: Study, state: State) -> list[tuple[str, str]]:
+    previous = state.runs[-1] if state.runs else None
+    problems = []
+    if len(state.runs) > study.stage["max_new_runs"]:
+        problems.append(("NO_RUN_LEFT", "The plan allows no further run."))
+    if not previous or not (previous.failure or previous.final and previous.decision == "not_found"):
+        problems.append(("STAGE_CLOSED", "A new run is not allowed at this step."))
+    return problems
+
+
 def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
               reason: str, stop_after: int | None) -> tuple[str, str, Json]:
     previous = state.runs[-1] if state.runs else None
@@ -66,10 +76,7 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
     if new:
         if not reason:
             problems.append(("REASON_MISSING", "Give a reason to run again."))
-        if len(state.runs) > study.stage["max_new_runs"]:
-            problems.append(("NO_RUN_LEFT", "The plan allows no further run."))
-        if not previous or not (previous.failure or previous.final and previous.decision == "not_found"):
-            problems.append(("STAGE_CLOSED", "A new run is not allowed at this step."))
+        problems.extend(new_run_problems(study, state))
     elif previous and previous.finished:
         problems.append(("STAGE_CLOSED", "This run has already ended."))
     require_no(problems)

@@ -148,7 +148,7 @@ def measure(study: Study, state: State, trail: Trail, name: str) -> tuple[str, s
     try:
         results = audit(calls, games)
         readable = check_losses(study, state, games, results)
-        if len(run.helper_failures) >= 2 or calls.revision in run.helper_failures:
+        if not run.helpers_available:
             raise Refusal("HELPER_FAILED", "Helper checks did not pass.")
         calls.ledger.reserve(calls.known_budget(bool(run.helper_failures)))
         check_helpers(calls, run)

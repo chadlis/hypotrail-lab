@@ -11,7 +11,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from .labels import Labels
-from .study import Counts, Decision, Json, Refusal, State, Study, normalize, rows
+from .study import Counts, Decision, Json, Refusal, State, Study, rows
 from .trail import Trail
 
 
@@ -204,7 +204,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     if release:
         if not state.runs or not state.runs[-1].final:
             raise Refusal("NOT_RELEASED", "Finish the report before release.")
-        if any(normalize(study.stage["release"][g]) in ("never", "never.") for g in study.groups):
+        if study.release_forbidden:
             raise Refusal("NOT_RELEASED", "The plan rules out release for a group.")
         if not reason:
             raise Refusal("REASON_MISSING", "Explain why release is allowed now.")
@@ -221,7 +221,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
         groups, table = count(study, state, [])
         run.exploratory |= run.published_result in ("found", "not_found")
     else:
-        if final and run.decision not in ("found", "not_found"):
+        if final and not run.ready_for_final:
             raise Refusal("STAGE_OPEN", "Finish the required looks first.")
         if not run.measured:
             raise Refusal("LABELS_MISSING", "Measure and sort the messages first.")

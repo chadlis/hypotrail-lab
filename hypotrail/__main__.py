@@ -11,6 +11,7 @@ from typing import NoReturn
 from .cost import estimate
 from .labels import label
 from .measure import measure
+from .privacy import check_files
 from .report import report
 from .run import run_games
 from .study import Freeze, Json, Refusal, State, Study, require_no
@@ -18,14 +19,21 @@ from .trail import Trail
 from .validation import open_fields, validate
 
 
-def check(root: Path, state: State) -> tuple[str, str, Json]:
+def check_plan(root: Path, state: State) -> tuple[Study, Json]:
     try:
         study = Study(root)
         require_no(validate(study))
-        data = estimate(study, bool(state.runs and state.runs[-1].helper_failures))
-    except (OSError, ValueError, LookupError, TypeError, ArithmeticError, AttributeError,
-            SyntaxError, ImportError, NameError, StopIteration):
+        check_files(study)
+        return study, estimate(study, bool(state.runs and state.runs[-1].helper_failures))
+    except Refusal:
+        raise
+    except (Exception, SystemExit):
+        # The study supplies executable functions as well as data.
         raise Refusal("PLAN_INCOMPLETE", "A required study file or plan field is missing or unreadable.") from None
+
+
+def check(root: Path, state: State) -> tuple[str, str, Json]:
+    study, data = check_plan(root, state)
     Trail(state.closed.parent, study).record("check")
     state.checked = study.fingerprints()
     state.save()
@@ -92,7 +100,7 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
         run = state.runs[-1]
         paths = study.plan["instructions"]
         helpers = {paths[role] for role in ("namer", "checker", "sorter")} - {paths["rule"]}
-        helper_fix = (run.first_helper_test_failed and run.helper_failures == [run.helper_revision or run.freeze]
+        helper_fix = (run.first_helper_test_failed and run.helper_failures == [run.revision]
                       and set(changes) <= helpers)
         reader_fix = (set(changes) == {"choice_pattern", study.plan["known_cases"]}
                       and choice_correction(study, trail.root / f"freeze-{number - 1}"))

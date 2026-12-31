@@ -90,6 +90,10 @@ class Study:
         return self.files[path].decode()
 
     @property
+    def release_forbidden(self) -> bool:
+        return any(normalize(self.stage["release"][g]) in ("never", "never.") for g in self.groups)
+
+    @property
     def publish_answers(self) -> bool:
         return normalize(self.plan["publication"]["raw_answers"]) == "with the full table"
 
@@ -143,6 +147,18 @@ class Run:
     first_helper_test_failed: bool = False
     helper_failures: list[int] = field(default_factory=list)
     helper_revision: int = 0
+
+    @property
+    def revision(self) -> int:
+        return self.helper_revision or self.freeze
+
+    @property
+    def helpers_available(self) -> bool:
+        return len(self.helper_failures) < 2 and self.revision not in self.helper_failures
+
+    @property
+    def ready_for_final(self) -> bool:
+        return self.failure == "TOO_MANY_LOST" or self.decision in ("found", "not_found")
 
 
 @dataclass

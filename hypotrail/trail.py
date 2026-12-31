@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .privacy import check_answers, check_blind, check_files, scan
+from .privacy import check_answers, check_blind, scan
 from .study import Json, Refusal, Study, now
 
 _STEPS = {"check", "freeze", "start", "stop", "end", "measure", "sort", "look", "final", "release"}
@@ -83,8 +83,6 @@ class Trail:
         if step not in _STEPS:
             raise ValueError("Unexpected step")
         try:
-            if step == "check":
-                check_files(self.study)
             scan("reason", reason.encode())
             scan("seen", seen.encode())
             scan("remote", remote.encode(), remote=True)
