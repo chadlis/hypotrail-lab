@@ -22,16 +22,17 @@ class Case:
         return f"known-{self.role}{variant}-{self.index}"
 
 
-def helper_cases(study: Study, second: bool) -> Iterator[Case]:
-    choices = study.plan["choices"]
+def exchange(choices: list[str], text: str) -> str:
     swap = dict(zip(choices, reversed(choices)))
-    pattern = re.compile("|".join(map(re.escape, choices)))
+    return re.sub("|".join(map(re.escape, choices)), lambda m: swap[m[0]], text)
+
+
+def helper_cases(study: Study, second: bool) -> Iterator[Case]:
     sorter = study.known["sorter"]["second" if second else "first"]
     for swapped in (False, True):
         for i, example in enumerate(sorter):
             if swapped:
-                example = {key: pattern.sub(lambda m: swap[m[0]], value)
-                           for key, value in example.items()}
+                example = {k: exchange(study.plan["choices"], v) for k, v in example.items()}
             yield Case("sorter", i, example, swapped)
     for role in ("chain", "namer", "checker"):
         for i, example in enumerate(study.known[role]["cases"]):

@@ -3,12 +3,49 @@
 import math
 import re
 from decimal import Decimal
+from typing import TypeGuard
 
-from .cost import helper_cases
-from .study import Json, Study
+from .cost import exchange, helper_cases
+from .study import Json, Study, normalize
 
 HELPERS = ("namer", "checker", "sorter")
 ROLES = {"tested", *HELPERS}
+CHECKS = {"lost games", "sorter fails", "disagreement", "copies", "known cases"}
+
+# Keep optional fields distinct from required values checked below.
+FIELDS = {
+    "": ("name method question contradicted_by prediction already_seen stages texts choices "
+         "choice_pattern answer_key models must_differ instructions known_cases hiding questions "
+         "if_a_helper_fails checks copies comparisons hand_labels looks priors explanations "
+         "sentences money publication earlier_study"),
+    "prediction": "text date",
+    "stages": "name groups layouts repeats max_new_runs release early_release_reason",
+    "texts": "step1 step2 layouts sentence checked_against_authors_data",
+    "answer_key": "sorter",
+    "models.*": "model service company precision settings tries price_in price_out",
+    "instructions": "namer checker sorter rule",
+    "hiding": ("mark never_hide_words never_hide_choices never_hide_numbers "
+               "keep_whole_sentence_if_it_says repairs"),
+    "questions": "name results wrong_if",
+    "questions.results": "value example reason hint_of",
+    "checks": "name limit at_limit count_from out_of groups if_fails",
+    "copies": "same_answer_id same_full_text_if_longer_than",
+    "comparisons": "name x y question status planned runs",
+    "hand_labels": "first second again again_only_if",
+    "looks": "number z accepted_rate simulation",
+    "looks.simulation": "script result worst_rate",
+    "priors": "open sceptical",
+    "sentences": "found not_found too_many_lost date",
+    "money": "ceiling strict",
+    "publication": "raw_answers",
+    "earlier_study": "gap",
+}
+
+FAILURE_ACTIONS = {
+    "namer": "sorted on the original message, not blind",
+    "checker": "sorted on the original message, not blind",
+    "sorter": "none, marked failed",
+}
 
 
 def open_fields(study: Study) -> list[str]:
@@ -35,7 +72,7 @@ def _count(value: object, minimum: int = 0) -> bool:
     return type(value) is int and value >= minimum
 
 
-def _text(value: object) -> bool:
+def _text(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip())
 
 
@@ -46,6 +83,10 @@ def _words(value: object) -> bool:
 def _missing(study: Study) -> str:
     """Check inputs used after check, even when null prices skip the cost estimate."""
     plan, stage = study.plan, study.stage
+    if not _text(plan["question"]) or not _text(plan["contradicted_by"]):
+        return "question or contradiction"
+    if not isinstance(plan["explanations"], list):
+        return "explanations"
     functions = ("cases", "build", "play", "measure", "decide")
     if not all(callable(getattr(study.functions, f, None)) for f in functions):
         return "functions.py"
@@ -69,7 +110,7 @@ def _missing(study: Study) -> str:
     lists = ("never_hide_choices", "never_hide_words", "keep_whole_sentence_if_it_says")
     if not all(_words(hiding[k]) for k in lists):
         return "hiding rules"
-    if not all(q["results"] and all(_text(r["value"]) for r in q["results"]) for q in plan["questions"]):
+    if not all(_text(r["value"]) for q in plan["questions"] for r in q["results"]):
         return "result values"
     if not _number(plan["looks"]["z"]) or "earlier_study" not in plan:
         return "looks or earlier study"
@@ -104,37 +145,77 @@ def _missing_settings(plan: Json) -> str:
     return ""
 
 
-def _known_complete(study: Study) -> bool:
-    known = study.known
-    if not all(_count(known[role]["must_be_right"]) for role in (*HELPERS, "chain", "choices")):
-        return False
-    if not _count(known["sorter"]["swapped_must_be_right"]) or not known["sorter"]["first"]:
-        return False
-    choices = known["choices"]["cases"]
-    if any(not isinstance(c["text"], str) or "choice" not in c for c in choices):
-        return False
-    return any(c["choice"] in study.plan["choices"] for c in choices)
+def _known_limits(known: Json) -> bool:
+    sorter = known["sorter"]
+    shorter = min(len(sorter["first"]), len(sorter["second"]))
+    for field in ("must_be_right", "swapped_must_be_right"):
+        if not _count(sorter[field], 1) or sorter[field] > shorter:
+            return False
+    for role in ("namer", "checker", "chain", "choices"):
+        minimum = known[role]["must_be_right"]
+        if not _count(minimum, 1) or minimum > len(known[role]["cases"]):
+            return False
+    return True
+
+
+def _unknown(study: Study) -> list[str]:
+    fields = {section: set(names.split()) for section, names in FIELDS.items()}
+    for key in ("stages.release", "texts.sentence", "hand_labels.first"):
+        fields[key] = set(study.groups)
+    fields["models"] = ROLES
+    fields["if_a_helper_fails"] = set(HELPERS)
+    fields["if_a_helper_fails.*"] = {q["name"] for q in study.plan["questions"]}
+    unknown: list[str] = []
+
+    def visit(section: str, data: object) -> None:
+        if isinstance(data, list):
+            for item in data:
+                visit(section, item)
+        elif isinstance(data, dict):
+            for key, value in data.items():
+                path = f"{section}.{key}" if section else key
+                if key not in fields.get(section, set()):
+                    unknown.append(path)
+                elif section in ("models", "if_a_helper_fails"):
+                    visit(f"{section}.*", value)
+                elif path != "models.*.settings":
+                    visit(path, value)
+
+    visit("", study.plan)
+    for check in study.plan["checks"]:
+        if check.get("name") and check["name"] not in CHECKS:
+            unknown.append(check["name"])
+    return unknown
 
 
 def _unsupported(study: Study) -> bool:
     plan = study.plan
-    features = (
-        "pilot", "pilots", "registration", "public_registration", "dating_service",
-        "batch", "batches", "batching", "sorters", "sorting_models", "second_sorter",
-        "second_person", "agent_simulator", "agent_simulation",
-    )
-    sections = (plan, study.stage, plan["hand_labels"])
+    hand = plan["hand_labels"]
+    fixed = [
+        (hand["second"], "all the other readable messages"),
+        (hand["again_only_if"], "the author sorted all the messages"),
+    ]
+    for question in plan["questions"]:
+        fixed.append((question["wrong_if"], "the value is one of the choices and differs from the real choice"))
+    for row in plan["checks"]:
+        if row.get("at_limit"):
+            fixed.append((row["at_limit"], "goes on"))
+        limit = row.get("limit")
+        if limit is not None and row["name"] == "copies" and (not _number(limit) or limit != 0):
+            return True
+        if limit is not None and row["name"] == "known cases":
+            fixed.append((limit, "see known_cases"))
+    raw = plan["publication"]["raw_answers"]
     models = plan.get("models", {})
     return (
-        any(section.get(key) for section in sections for key in features)
-        or len(plan["stages"]) != 1
+        len(plan["stages"]) != 1
         or plan["money"]["strict"] is not True
         or plan["looks"]["number"] != 2
-        or any(row.get("at_limit") and row["at_limit"] != "goes on" for row in plan["checks"])
-        or bool(models.keys() - ROLES)
+        or plan["copies"]["same_answer_id"] is not True
+        or not _text(raw) or normalize(raw) not in ("with the full table", "never")
+        or any(not _text(value) or normalize(value) != expected for value, expected in fixed)
         or any(not isinstance(m, dict) or isinstance(m.get("model"), list) for m in models.values())
-        or any(m.get("settings", {}).get("batch") or m.get("batch") for m in models.values())
-        or plan["hand_labels"].get("people", 1) != 1
+        or any(m.get("settings", {}).get("batch") for m in models.values())
     )
 
 
@@ -156,7 +237,7 @@ def _texts_differ(study: Study) -> bool:
 
 def _complete_limits(study: Study) -> bool:
     checks = {row.get("name"): row for row in study.plan["checks"]}
-    if not {"lost games", "sorter fails", "disagreement", "copies", "known cases"} <= checks.keys():
+    if not CHECKS <= checks.keys():
         return False
     for name, row in checks.items():
         if not all(row.get(field) for field in ("count_from", "out_of", "at_limit")):
@@ -193,11 +274,7 @@ def _cases_pass(study: Study) -> bool:
 
 def _check_helpers(study: Study) -> list[tuple[str, str]]:
     plan = study.plan
-    problems: list[tuple[str, str]] = []
-
-    def normalize(text: str) -> str:
-        return " ".join(text.casefold().split())
-
+    answers: set[str] = set()
     helper_texts = {normalize(study.text(plan["instructions"][role])) for role in (*HELPERS, "rule")}
     for second in (False, True):
         for case in helper_cases(study, second):
@@ -206,8 +283,12 @@ def _check_helpers(study: Study) -> list[tuple[str, str]]:
                 return [("PLAN_INCOMPLETE", "Missing case message.")]
             if case.role == "namer" and (not isinstance(data["keep"], str) or not _words(data["hide"])):
                 return [("PLAN_INCOMPLETE", "Check namer cases.")]
-            if case.role in ("sorter", "chain") and not _text(data["answer"]):
-                return [("PLAN_INCOMPLETE", "Check sorter cases.")]
+            if case.role in ("sorter", "chain"):
+                if not isinstance(data["answer"], str):
+                    return [("PLAN_INCOMPLETE", "Check sorter cases.")]
+                answers.add(data["answer"])
+                if case.role == "chain":
+                    answers.add(exchange(plan["choices"], data["answer"]))
             if case.role == "checker" and not all(
                 _text(data[k]) for k in ("trace", "meaning_changed", "hidden_message")
             ):
@@ -215,6 +296,19 @@ def _check_helpers(study: Study) -> list[tuple[str, str]]:
             role = "namer" if case.role == "chain" else case.role
             prompt = study.instruction(role, data["message"], data.get("hidden_message", ""))
             helper_texts.add(normalize(prompt))
+    return _check_results(plan, answers, helper_texts)
+
+
+def _check_results(plan: Json, answers: set[str], helper_texts: set[str]) -> list[tuple[str, str]]:
+    problems: list[tuple[str, str]] = []
+    choices = set(plan["choices"])
+    for question in plan["questions"]:
+        values = {r["value"] for r in question["results"]}
+        hints = (r["hint_of"] for r in question["results"] if "hint_of" in r)
+        if not choices <= values or any(h not in plan["choices"] for h in hints):
+            problems.append(("RESULT_INCOMPLETE", "Check the choices and hints against the results."))
+        if not answers <= values:
+            problems.append(("KNOWN_CASE_WRONG", "A helper case has an unknown answer."))
     results = [result for q in plan["questions"] for result in q["results"]]
     if any(not _text(r.get("example")) or not _text(r.get("reason")) for r in results):
         problems.append(("RESULT_INCOMPLETE", "Each result needs an example and a reason"))
@@ -222,17 +316,27 @@ def _check_helpers(study: Study) -> list[tuple[str, str]]:
     if any(reason in text for reason in reasons for text in helper_texts):
         problems.append(("REASON_LEAK", "A reason appears in a helper prompt"))
     failures = plan.get("if_a_helper_fails") or {}
-    if any(not _text((failures.get(role) or {}).get(q["name"])) for q in plan["questions"] for role in HELPERS):
-        problems.append(("FAILURE_TABLE_EMPTY", "Missing action on helper failure"))
+    for role, expected in FAILURE_ACTIONS.items():
+        for question in plan["questions"]:
+            action = (failures.get(role) or {}).get(question["name"])
+            if not _text(action):
+                problems.append(("FAILURE_TABLE_EMPTY", f"Missing action on {role} failure"))
+            elif normalize(action) != expected:
+                problems.append(("NOT_BUILT", f"Unsupported action on {role} failure"))
     return problems
 
 
 def validate(study: Study) -> list[tuple[str, str]]:
     plan = study.plan
     problems: list[tuple[str, str]] = []
+    if unknown := _unknown(study):
+        return [("NOT_BUILT", "Unsupported fields or checks include " + ", ".join(unknown))]
     if missing := _missing(study):
         return [("PLAN_INCOMPLETE", f"Check {missing}.")]
-    if not _known_complete(study):
+    if not _known_limits(study.known):
+        problems.append(("LIMIT_INCOMPLETE", "Check the required number of correct cases."))
+    cases = study.known["choices"]["cases"]
+    if any(not isinstance(c["text"], str) or "choice" not in c for c in cases):
         return [("PLAN_INCOMPLETE", "Check the known cases.")]
     if _unsupported(study):
         problems.append(("NOT_BUILT", "Unsupported study feature"))
@@ -244,7 +348,8 @@ def validate(study: Study) -> list[tuple[str, str]]:
         if models.get(left) and models[left] == models.get(right):
             problems.append(("SAME_MODEL", f"{left} and {right} must differ"))
             break
-    if not _cases_pass(study):
+    problems.extend(_check_helpers(study))
+    if not any(c["choice"] in plan["choices"] for c in cases) or not _cases_pass(study):
         problems.append(("KNOWN_CASE_WRONG", "Choice test failed"))
     if _texts_differ(study):
         problems.append(("TEXT_DIFFERENCE", "Check the text of each layout"))
@@ -252,7 +357,6 @@ def validate(study: Study) -> list[tuple[str, str]]:
         problems.append(("LIMIT_INCOMPLETE", "Check limits and first sample sizes"))
     if any(not row.get("if_fails") for row in plan["checks"]):
         problems.append(("CHECK_WITHOUT_EXIT", "A check has no action on failure"))
-    problems.extend(_check_helpers(study))
 
     looks = plan["looks"]
     simulation = looks.get("simulation") or {}
@@ -269,6 +373,6 @@ def validate(study: Study) -> list[tuple[str, str]]:
     if sum(c.get("status") == "confirmatory" for c in comparisons) > 1:
         problems.append(("TWO_FIRM_COMPARISONS", "Only one confirmatory comparison is allowed"))
     release = study.stage.get("release") or {}
-    if not all(release.get(group) for group in study.groups):
+    if not all(_text(release.get(group)) for group in study.groups):
         problems.append(("NO_RELEASE_DATE", "Each group needs a release condition"))
     return problems

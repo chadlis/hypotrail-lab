@@ -7,7 +7,7 @@ from itertools import groupby
 from .calls import Calls, messages, provider, verify_turn
 from .cost import Case, helper_cases, helpers
 from .labels import sample
-from .study import Json, Record, Refusal, Result, Run, Sorting, State, Study, append
+from .study import Json, Record, Refusal, Result, Run, Sorting, State, Study, append, normalize
 from .trail import Trail
 
 
@@ -132,7 +132,7 @@ def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
             result.shown = sorting.shown
             result.blind = sorting.blind
             result.marks_hidden = study.plan["hiding"]["mark"] in sorting.shown
-            result.model_value = sorting.value
+            result.model_value = normalize(sorting.value) if sorting.failed and sorting.value else sorting.value
             result.model_failed = sorting.failed
             calls.ledger.release(record)
 
