@@ -11,7 +11,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from .labels import Labels
-from .study import Counts, Decision, Json, Refusal, State, Study, rows
+from .study import Counts, Decision, Json, Refusal, State, Study, normalize, rows
 from .trail import Trail
 
 
@@ -179,6 +179,8 @@ def markdown(study: Study, report: Json) -> str:
             lines.append("Disagreement exceeded the limit at the first look.")
         else:
             lines.append("Disagreement stayed within the limit at the first look.")
+    if not study.publish_answers:
+        lines.append("Raw answers are not published.")
     lines.append(study.plan["sentences"]["date"])
     return "\n\n".join(lines) + "\n"
 
@@ -197,10 +199,12 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     if release:
         if not state.runs or not state.runs[-1].final:
             raise Refusal("NOT_RELEASED", "Finish the report before release.")
+        if any(normalize(study.stage["release"][g]) == "never" for g in study.groups):
+            raise Refusal("NOT_RELEASED", "The plan rules out release for a group.")
         if not reason:
             raise Refusal("REASON_MISSING", "Explain why release is allowed now.")
         trail.record("release", reason=reason)
-        shutil.copyfile(state.closed / "table.csv", public / "table.csv")
+        shutil.copyfile(trail.root / "table.csv", public / "table.csv")
         return "DONE", "Table released.", {}
 
     if not state.runs:

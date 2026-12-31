@@ -89,6 +89,10 @@ class Study:
         return self.files[path].decode()
 
     @property
+    def publish_answers(self) -> bool:
+        return normalize(self.plan["publication"]["raw_answers"]) == "with the full table"
+
+    @property
     def results(self) -> list[Json]:
         question = self.plan["comparisons"][0]["question"]
         values: list[Json] = next(q["results"] for q in self.plan["questions"] if q["name"] == question)

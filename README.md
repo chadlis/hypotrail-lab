@@ -57,8 +57,11 @@ another label in that run makes the comparison exploratory.
 The example uses a **test stand-in** in `tests/second.py`. A real study
 needs an independently written calculation. Keep `work/closed` private.
 Only when the release condition is met, use `study report --release --reason
-"Hand sorting has ended"`. This shares the table, raw calls, seeds and salt
-with the Git remote.
+"Hand sorting has ended"`. A group with a release condition of `never` blocks
+release. Otherwise, release shares the table, seeds and salt with the Git
+remote. With `publication.raw_answers` set to `never`, the calls and the
+table’s `shown` column stay in `work/closed`. With `with the full table`,
+the remote receives both.
 
 For Inspect's scripted mock, install `python -m pip install -e '.[inspect,test]'`
 and use `--provider inspect:mockllm/model` for both run and measure in a

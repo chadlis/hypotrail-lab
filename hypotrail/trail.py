@@ -1,4 +1,6 @@
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -42,6 +44,19 @@ def _scan(name: str, data: bytes, *, remote: bool = False) -> None:
         raise Refusal("SECRET", f"Possible credential in {name}.")
 
 
+def _without_answers(table: Path) -> bytes:
+    output = io.StringIO(newline="")
+    with table.open(newline="") as file:
+        reader = csv.reader(file)
+        header = next(reader)
+        shown = header.index("shown")
+        writer = csv.writer(output)
+        writer.writerow(header[:shown] + header[shown + 1:])
+        for row in reader:
+            writer.writerow(row[:shown] + row[shown + 1:])
+    return output.getvalue().encode()
+
+
 class Trail:
     def __init__(self, work: Path, study: Study, blind: bool = False) -> None:
         self.study = study
@@ -66,8 +81,13 @@ class Trail:
             files[f"hypotrail-{number}.json"] = self.study.core
             return files
         if step == "release":
-            paths = [self.closed / name for name in ("table.csv", "calls.jsonl", "salt.txt")]
-            return {p.name: p.read_bytes() for p in [*paths, *self.closed.glob("seed-*.txt")]}
+            paths = [self.closed / "salt.txt", *self.closed.glob("seed-*.txt")]
+            if self.study.publish_answers:
+                paths.extend([self.closed / "table.csv", self.closed / "calls.jsonl"])
+            files = {p.name: p.read_bytes() for p in paths}
+            if not self.study.publish_answers:
+                files["table.csv"] = _without_answers(self.closed / "table.csv")
+            return files
         return {}
 
     def _verify_worktree(self) -> bool:
