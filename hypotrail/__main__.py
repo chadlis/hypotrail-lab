@@ -129,7 +129,7 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
         return measure(study, state, trail, args.provider)
     if args.command == "label":
         return label(study, state, trail, args.show, args.number, args.value, args.doubt)
-    return report(study, state, trail, args.final, args.release, args.reason, args.second)
+    return report(study, state, trail, args.final, args.release, args.reason, args.second, set(args.accept))
 
 
 class Parser(argparse.ArgumentParser):
@@ -161,10 +161,13 @@ def main() -> int:
     mode.add_argument("--final", action="store_true")
     mode.add_argument("--release", action="store_true")
     parser.add_argument("--second", type=Path)
+    parser.add_argument("--accept", action="append", default=[], metavar="FINGERPRINT")
     # Lock the directory itself. A competing command cannot even repair a journal.
     with ExitStack() as stack:
         try:
             args = parser.parse_args()
+            if args.accept and not (args.command == "report" and args.release):
+                raise Refusal("BAD_ARGUMENT", "--accept is only for report --release.")
             try:
                 args.work.mkdir(parents=True, exist_ok=True)
                 directory = os.open(args.work, os.O_RDONLY | os.O_DIRECTORY)
@@ -178,7 +181,7 @@ def main() -> int:
             code, message, data = execute(args)
             status = 4 if code == "STOPPED" else 0
         except Refusal as error:
-            code, message, data = error.code, str(error), {}
+            code, message, data = error.code, str(error), error.data
             status = 3
         print(json.dumps({"ok": status == 0, "code": code, "message": message, "data": data}), flush=True)
         return status

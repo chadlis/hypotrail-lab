@@ -1,4 +1,6 @@
 import csv
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -55,3 +57,47 @@ def test_one_group_can_block_release(tmp_path: Path) -> None:
     t.cli("report", "--release", "--reason", "Study abandoned", expect="NOT_RELEASED")
     assert git(t.remote, "rev-parse", "HEAD") == head
     assert not (t.work / "public/table.csv").exists()
+
+
+def test_release_requires_every_exact_match(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    finish(t, 'My secret: I like red cups. Password = cup. "sample@lab.invalid"')
+    head = git(t.remote, "rev-parse", "HEAD")
+    args = ("report", "--release", "--reason", "Hand sorting has ended")
+    refusal = t.cli(*args, expect="SECRET")
+    salt = (t.work / "closed/salt.txt").read_bytes()
+    words = ("secret: I", "Password = cup.", "sample@lab.invalid")
+    fingerprints = [hashlib.sha256(salt + word.encode()).hexdigest()[:16] for word in words]
+    assert all(word not in json.dumps(refusal) for word in words)
+    found = {item["fingerprint"]: item["places"] for item in refusal["data"]["found"]}
+    assert sorted(found) == sorted(fingerprints)
+    ids = {row["record_id"] for row in t.log("records")}
+    calls = {row["call_id"] for row in t.log("calls")}
+    for places in found.values():
+        assert {p["record_id"] for p in places if p["file"] == "table.csv"} == ids
+        assert {p["call_id"] for p in places if p["file"] == "calls.jsonl"} <= calls
+        assert {p["file"] for p in places} == {"calls.jsonl", "table.csv"}
+
+    t.cli(*args, "--accept", "0000000000000000", expect="BAD_ARGUMENT")
+    partial = t.cli(*args, "--accept", fingerprints[0], expect="SECRET")
+    assert {item["fingerprint"] for item in partial["data"]["found"]} == set(fingerprints[1:])
+    options = [arg for fingerprint in fingerprints for arg in ("--accept", fingerprint)]
+    private = t.cli("report", "--release", "--reason", words[1], *options, expect="SECRET")
+    assert private["data"] == {} and words[1] not in private["message"]
+    assert git(t.remote, "rev-parse", "HEAD") == head
+    assert not (t.work / "public/table.csv").exists()
+    t.cli(*args, *options)
+    step = json.loads(git(t.remote, "show", "HEAD:steps.jsonl").splitlines()[-1])
+    assert sorted(step["accepted"]) == sorted(fingerprints) and step["reason"] == args[-1]
+    assert git(t.remote, "show", "HEAD:calls.jsonl") == (t.work / "closed/calls.jsonl").read_text().strip()
+
+
+def test_accept_does_not_apply_to_withheld_answers(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.plan["publication"]["raw_answers"] = "never"
+    finish(t, "Password = cup.")
+    salt = (t.work / "closed/salt.txt").read_bytes()
+    fingerprint = hashlib.sha256(salt + b"Password = cup.").hexdigest()[:16]
+    t.cli("report", "--release", "--reason", "Done", "--accept", fingerprint, expect="BAD_ARGUMENT")
+    assert not (t.work / "public/table.csv").exists()
+    t.cli("report", "--release", "--reason", "Done")

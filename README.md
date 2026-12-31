@@ -60,8 +60,14 @@ Only when the release condition is met, use `study report --release --reason
 "Hand sorting has ended"`. A group with a release condition of `never` blocks
 release. Otherwise, release shares the table, seeds and salt with the Git
 remote. With `publication.raw_answers` set to `never`, the calls and the
-table’s `shown` column stay in `work/closed`. With `with the full table`,
-the remote receives both.
+table’s `shown` column stay in `work/closed`. The setting `with the full table`
+publishes both.
+
+If release returns `SECRET` with `data.found`, use the listed call or record
+IDs to review the matches in `work/closed`. If every match is safe to
+publish, repeat the release command with `--accept FINGERPRINT` once for
+each fingerprint. The trail records the accepted fingerprints and reason.
+This option applies only to raw answers.
 
 For Inspect's scripted mock, install `python -m pip install -e '.[inspect,test]'`
 and use `--provider inspect:mockllm/model` for both run and measure in a

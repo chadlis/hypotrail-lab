@@ -14,9 +14,10 @@ Json = dict[str, Any]
 
 
 class Refusal(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, data: Json | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.data = data or {}
 
 
 def require_no(problems: list[tuple[str, str]]) -> None:

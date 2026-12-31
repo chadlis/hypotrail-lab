@@ -194,7 +194,7 @@ def make_table(state: State, table: list[Json]) -> None:
 
 
 def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
-           reason: str, second: Path | None) -> tuple[str, str, Json]:
+           reason: str, second: Path | None, accepted: set[str]) -> tuple[str, str, Json]:
     public = state.closed.parent / "public"
     if release:
         if not state.runs or not state.runs[-1].final:
@@ -203,7 +203,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
             raise Refusal("NOT_RELEASED", "The plan rules out release for a group.")
         if not reason:
             raise Refusal("REASON_MISSING", "Explain why release is allowed now.")
-        trail.record("release", reason=reason)
+        trail.record("release", reason=reason, accepted=accepted)
         shutil.copyfile(trail.root / "table.csv", public / "table.csv")
         return "DONE", "Table released.", {}
 

@@ -60,6 +60,7 @@ def test_new_frozen_words_during_a_run(tmp_path: Path, channel: str) -> None:
     t.plan["already_seen"] = "an earlier attempt"
     t.plan["prediction"]["text"] = "none given"
     t.plan["models"]["sorter"]["model"] = "sorter2"
+    t.plan["checks"].reverse()  # Moving existing strings does not add a disclosure.
     t.plan["choice_pattern"] = "cup: {1}(red|blue)"
     path = t.study / "texts/sorter.txt"
     path.write_text("Note the answer.\nUse 2 lines.")

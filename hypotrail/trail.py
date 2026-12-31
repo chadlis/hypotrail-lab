@@ -3,45 +3,15 @@ import hashlib
 import io
 import json
 import os
-import re
 import secrets
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .privacy import check_blind, unlisted
-from .study import Refusal, Study, now, require_no
+from .privacy import check_answers, check_blind, check_files, scan
+from .study import Json, Refusal, Study, now
 
 _STEPS = {"check", "freeze", "start", "stop", "end", "measure", "sort", "look", "final", "release"}
-_CREDENTIAL = re.compile(
-    rb"""(?ix)
-    -----BEGIN\s+(?:[\w-]+\s+)*PRIVATE\s+KEY
-    | (?<![a-z0-9])(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|hf_)[a-z0-9_-]{6,}
-    | eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+
-    | (?<![a-z0-9])(?:api[ _-]?key|password|passwd|secret|access[ _-]?token|private[ _-]?key)
-       ["']?\s*[:=]\s*\S
-    | \bbearer\s+\S+
-    | ://[^/\s:]+:[^/\s]+@
-    """
-)
-_EMAIL = re.compile(rb"(?i)(?<=[a-z0-9._%+-])@((?:[a-z0-9-]+\.)+[a-z]{2,})\b")
-_RESERVED = {b"example.com", b"example.org", b"example.net"}
-_SENSITIVE_NAME = re.compile(
-    r"(?i)(?:^|[/. _-])(?:\.env\b|id_(?:rsa|ed25519)|secrets?\b|password|api[-_]?key|private[-_]?key)"
-    r"|\.(?:pem|key)$"
-)
-
-
-def _private_email(data: bytes) -> bool:
-    return any(match[1].lower() not in _RESERVED for match in _EMAIL.finditer(data))
-
-
-def _scan(name: str, data: bytes, *, remote: bool = False) -> None:
-    encoded = name.encode()
-    if _CREDENTIAL.search(encoded) or _private_email(encoded) or _SENSITIVE_NAME.search(name):
-        raise Refusal("SECRET", "Possible credential in a file name.")
-    if _CREDENTIAL.search(data) or (not remote and _private_email(data)):
-        raise Refusal("SECRET", f"Possible credential in {name}.")
 
 
 def _without_answers(table: Path) -> bytes:
@@ -112,36 +82,27 @@ class Trail:
                   remote: str = "", number: int = 0) -> None:
         if step not in _STEPS:
             raise ValueError("Unexpected step")
-        errors: list[tuple[str, str]] = []
         try:
             if step == "check":
-                extra = unlisted(self.study)
-                for name in extra:
-                    _scan(name, b"")
-                if extra:
-                    raise Refusal("FILE_NOT_LISTED", "Unlisted files: " + ", ".join(extra))
-            _scan("reason", reason.encode())
-            _scan("seen", seen.encode())
-            _scan("remote", remote.encode(), remote=True)
-            for name, data in self._payload(step, number).items():
-                _scan(name, data)
+                check_files(self.study)
+            scan("reason", reason.encode())
+            scan("seen", seen.encode())
+            scan("remote", remote.encode(), remote=True)
             # Only extend a history checked by us, including any delayed commits.
             if self.root.exists() and any(self.root.iterdir()):
                 tip = (self.closed / "trail-tip").read_text()
                 if (not (self.root / ".git").is_dir() or self._git("rev-parse", "HEAD") != tip
                         or not self._verify_worktree()):
-                    errors.append(("SECRET", "Cannot verify changes in the trail."))
-            if self.blind and not errors:
+                    raise Refusal("SECRET", "Cannot verify changes in the trail.")
+            if self.blind:
                 previous = self.root / f"freeze-{number - 1}" if step == "freeze" else None
                 check_blind(self.study, reason, seen, previous)
-        except Refusal as error:
-            errors.append((error.code, str(error)))
         except (OSError, UnicodeError, subprocess.CalledProcessError):
-            errors.append(("SECRET", "Cannot check the trail."))
-        require_no(errors)
+            raise Refusal("SECRET", "Cannot check the trail.") from None
 
     def record(self, step: str, *, reason: str = "", seen: str = "", remote: str = "",
-               number: int = 0, reports: dict[str, bytes] | None = None) -> None:
+               number: int = 0, reports: dict[str, bytes] | None = None,
+               accepted: set[str] | None = None) -> None:
         self.preflight(step, reason=reason, seen=seen, remote=remote, number=number)
         self.root.mkdir(parents=True, exist_ok=True)
         self.closed.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -155,20 +116,29 @@ class Trail:
             hashes[path.name] = hashlib.sha256(key + path.read_bytes()).hexdigest()
         delayed = self.closed / "delayed"
         stamp = now()
-        entry = dict(step=step, time=stamp, reason=reason, seen=seen, fingerprints=hashes,
-                     delayed=delayed.exists())
-        additions = self._payload(step, number)
+        entry: Json = dict(step=step, time=stamp, reason=reason, seen=seen, fingerprints=hashes,
+                           delayed=delayed.exists())
+        message = f"{step} {stamp[:13]}:00 UTC"
+        scan("commit message", message.encode())
+        try:
+            additions = self._payload(step, number)
+            if reports:
+                additions.update(reports)
+            for name, data in additions.items():
+                if step != "release" or name not in ("calls.jsonl", "table.csv"):
+                    scan(name, data)
+            if step == "release":
+                check_answers(additions, key, accepted or set())
+                if accepted:
+                    entry["accepted"] = sorted(accepted)
+            additions["steps.jsonl"] = (json.dumps(entry) + "\n").encode()
+            scan("steps.jsonl", additions["steps.jsonl"])
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, csv.Error, StopIteration):
+            raise Refusal("SECRET", "Cannot check the files for this step.") from None
         if "calls.jsonl" in additions:
             prior = self.root / "calls.jsonl"
             if prior.exists():
                 additions["calls.jsonl"] = additions["calls.jsonl"].removeprefix(prior.read_bytes())
-        if reports:
-            additions.update(reports)
-        additions["steps.jsonl"] = (json.dumps(entry) + "\n").encode()
-        message = f"{step} {stamp[:13]}:00 UTC"
-        _scan("commit message", message.encode())
-        for name, data in additions.items():
-            _scan(name, data)
         try:
             self._commit(step, message, additions, remote, number)
         except (OSError, subprocess.CalledProcessError):
