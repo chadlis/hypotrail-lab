@@ -63,6 +63,9 @@ class Study:
         values: list[Json] = next(q["results"] for q in self.plan["questions"] if q["name"] == question)
         return values
 
+    def tries(self, role: str) -> int:
+        return int(self.plan["models"][role]["tries"])
+
     def limit(self, name: str) -> float:
         return float(next(c["limit"] for c in self.plan["checks"] if c["name"] == name))
 

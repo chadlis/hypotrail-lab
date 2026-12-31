@@ -8,8 +8,6 @@ from pathlib import Path
 
 from .study import Json, Refusal, Study, append, rows
 
-TRIES = 3
-
 
 @dataclass(frozen=True)
 class Case:
@@ -89,18 +87,23 @@ def estimate(study: Study, second: bool) -> Json:
     repeats = study.stage["repeats"]
     layouts = study.stage["layouts"]
     cases = list(helper_cases(study, second))
-    chain = 3 + 2 * study.plan["hiding"]["repairs"]
-    calls = len(study.groups) * layouts * repeats * (2 + chain)
-    calls += sum(chain if case.role == "chain" else 1 for case in cases)
+    passes = 1 + study.plan["hiding"]["repairs"]
+    chain = passes * (study.tries("namer") + study.tries("checker")) + study.tries("sorter")
+    calls = len(study.groups) * layouts * repeats * (2 * study.tries("tested") + chain)
+    calls += sum(chain if case.role == "chain" else study.tries(case.role) for case in cases)
+
+    def cost(turns: dict[tuple[str, int], Decimal]) -> Decimal:
+        return sum((study.tries(role) * amount for (role, _), amount in turns.items()), Decimal())
+
     total = Decimal()
     if complete:
         for case in cases:
-            total += sum(known_costs(study, case).values())
+            total += cost(known_costs(study, case))
         for group in study.groups:
             for layout in range(layouts):
                 prompt = study.functions.build(study, layout, group)
-                total += repeats * sum(game_costs(study, prompt).values())
-    return {"calls": calls * TRIES, "highest_cost": float(total * TRIES) if complete else None}
+                total += repeats * cost(game_costs(study, prompt))
+    return {"calls": calls, "highest_cost": float(total) if complete else None}
 
 
 class Ledger:

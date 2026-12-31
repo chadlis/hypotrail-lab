@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from .cost import TRIES, Ledger, helper_cases, known_costs, maximum, price
+from .cost import Ledger, helper_cases, known_costs, maximum, price
 from .study import Json, Refusal, State, Study, append, load_python, now, rows
 
 
@@ -107,7 +107,7 @@ class Calls:
         for (role, turn), cost in costs.items():
             key = self.key(record, role, turn)
             if key not in self.sent and not self.ledger.held.get(key):
-                amounts[key] = cost * TRIES
+                amounts[key] = cost * self.study.tries(role)
         return amounts
 
     def known_budget(self, second: bool) -> dict[str, Decimal]:
@@ -121,6 +121,7 @@ class Calls:
             valid: Callable[[Json], bool] | None = None) -> Json | None:
         key = self.key(record, role, turn)
         model = self.study.plan["models"][role]
+        tries = self.study.tries(role)
         planned = dict(messages=conversation, model=model["model"], company=model["company"],
                        settings=model["settings"])
         call = dict(record_id=record, call_id=key, role=role, turn=turn, **planned)
@@ -141,10 +142,10 @@ class Calls:
             if row and row["event"] in ("sent", "unknown"):
                 raise Refusal("PENDING", "A request has no known outcome.")
             attempt = row["attempt"] + 1 if row else 1
-            if attempt > TRIES:
+            if attempt > tries:
                 self.ledger.reduce(key)
                 return None
-            self.ledger.reduce(key, bound * (TRIES + 1 - attempt))
+            self.ledger.reduce(key, bound * (tries + 1 - attempt))
             self.sent[key] = self._log(call, attempt, "sent", **planned)
             try:
                 response = self.transport.reply(deepcopy(call), attempt)

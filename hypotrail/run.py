@@ -4,7 +4,7 @@ from itertools import product
 from uuid import uuid4
 
 from .calls import Calls, messages, provider
-from .cost import TRIES, game_costs, helpers
+from .cost import game_costs, helpers
 from .study import Json, Record, Refusal, Run, State, Study, append, require_no
 from .trail import Trail
 
@@ -32,7 +32,7 @@ def completed(calls: Calls, game: Record) -> bool:
             calls.ledger.reduce(second["call_id"])
             return True
     last = second or first
-    if last["event"] != "answered" and last["attempt"] < TRIES:
+    if last["event"] != "answered" and last["attempt"] < calls.study.tries("tested"):
         return False
     calls.ledger.release(record)
     return True
@@ -49,7 +49,7 @@ def play(calls: Calls, game: Record) -> None:
         answer = calls.ask(record, "tested", 2, messages(prompt, first["text"], step))
         if answer and answer["text"].strip():
             for (role, turn), bound in helpers(study, answer["text"]).items():
-                calls.ledger.reduce(calls.key(record, role, turn), TRIES * bound)
+                calls.ledger.reduce(calls.key(record, role, turn), study.tries(role) * bound)
             return
     calls.ledger.release(record)
 
