@@ -35,6 +35,17 @@ def messages(prompt: str, answer: str | None = None, followup: str = "") -> list
     return result
 
 
+def verify_turn(study: Study, row: Json, planned: list[Json]) -> None:
+    sent = row.get("sent", row.get("messages"))
+    settings = sent if isinstance(sent, dict) else {}
+    if settings.get("messages", sent) != planned:
+        raise Refusal("SENT_DIFFERS", "The transport changed a message.")
+    model = study.plan["models"][row["role"]]
+    for key in ("model", "company", "settings"):
+        if row.get(key) != model[key] or settings.get(key, model[key]) != model[key]:
+            raise Refusal("SETTINGS_DIFFER", "The model or its settings changed.")
+
+
 class Calls:
     def __init__(self, study: Study, state: State, transport: Provider) -> None:
         self.study = study
@@ -67,7 +78,7 @@ class Calls:
         row = self._log(
             call, attempt, "answered", text=response.get("text", ""),
             reasoning=response.get("reasoning", ""), answer_id=response.get("answer_id", key),
-            model=response.get("model", call["model"]), company=response.get("company", call["company"]),
+            model=response.get("model"), company=response.get("company"),
             settings=response.get("settings", call["settings"]), cut=response.get("cut", False),
             tokens_in=incoming, tokens_out=outgoing, cost=float(amount),
             sent=response.get("sent", call["messages"]),
@@ -137,6 +148,8 @@ class Calls:
                 if valid is None:
                     self.ledger.reduce(key)
                     return row
+                # Audit each helper answer before a retry can hide its identity.
+                verify_turn(self.study, row, conversation)
                 try:
                     parsed = json.loads(row["text"])
                     if isinstance(parsed, dict) and valid(parsed):

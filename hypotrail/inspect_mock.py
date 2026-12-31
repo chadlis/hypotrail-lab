@@ -79,6 +79,6 @@ class InspectMock:
             return {"status": "error"}
         answer = asyncio.run(model.generate(messages, cache=False))
         # Keep identical visible fixtures distinguishable only in the private trace.
-        return {"status": "ok", "text": answer.completion, "model": answer.model,
+        return {"status": "ok", "text": answer.completion, "model": answer.model, "company": call["company"],
                 "answer_id": answer.message.id or call["call_id"], "reasoning": call["call_id"],
                 "tokens_in": size, "tokens_out": len(answer.completion)}

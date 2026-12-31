@@ -71,7 +71,7 @@ from tests.fake import reply as ok
 
 def reply(call, attempt):
     if call["role"] == "sorter":
-        return {"status": "ok", "text": '{"cup": "none"}'}
+        return dict(ok(call, attempt), text='{"cup": "none"}')
     return ok(call, attempt)
 """)
     args = ("measure", "--provider", f"fake:{sorter}")
@@ -153,7 +153,7 @@ from tests.fake import reply as ok
 def reply(call, attempt):
     prompt = call["messages"][-1]["content"]
     if call["role"] == {role!r} and any(part in prompt for part in {markers!r}):
-        return dict(status="ok", text={bad!r})
+        return dict(ok(call, attempt), text={bad!r})
     return ok(call, attempt)
 """)
     trial.cli("measure", "--provider", f"fake:{helper}", expect="HELPER_FAILED")

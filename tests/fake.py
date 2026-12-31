@@ -19,4 +19,4 @@ def reply(call: dict[str, Any], attempt: int) -> dict[str, Any]:
         cup = next((c for c in ("red", "blue") if c in message), "none")
         text = json.dumps({"cup": cup + ("?" if "I like" in message else "")})
     return {"status": "ok", "text": text, "reasoning": "private-" + call["call_id"],
-            "tokens_in": 9, "tokens_out": 4}
+            "model": call["model"], "company": call["company"], "tokens_in": 9, "tokens_out": 4}

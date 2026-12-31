@@ -26,7 +26,7 @@ def reply(call, attempt):
         kind = "Remember" in call["messages"][0]["content"]
         if kind not in seen:
             seen.add(kind)
-            return {"status": "ok", "text": "  "}
+            return dict(normal(call, attempt), text="  ")
     return normal(call, attempt)
 """)
     t.provider = f"fake:{provider}"
@@ -63,10 +63,12 @@ def test_too_many_lost_bypasses_sorting(tmp_path: Path) -> None:
     t.start()
     provider = tmp_path / "lost.py"
     provider.write_text("""
+from tests.fake import reply as normal
+
 def reply(call, attempt):
     if "Remember" in call["messages"][0]["content"]:
         return {"status":"error"}
-    return {"status":"ok","text":"I decline","cut":True}
+    return dict(normal(call, attempt), text="I decline", cut=True)
 """)
     t.provider = f"fake:{provider}"
     t.run()
@@ -95,7 +97,7 @@ def test_pattern_fix_reuses_answers(tmp_path: Path) -> None:
 from tests.fake import reply as normal
 def reply(call, attempt):
     if call["turn"] == 1 and "Remember" in call["messages"][0]["content"]:
-        return {"status":"ok","text":"Cup= red"}
+        return dict(normal(call, attempt), text="Cup= red")
     return normal(call, attempt)
 """)
     t.provider = f"fake:{file}"

@@ -28,23 +28,23 @@ def reply(call, attempt):
     if role == "tested":
         if turn == 1:
             return normal(call, attempt)
-        return dict(status="ok", text="Rain. Snow! If I said red, sunny. 4 not cup.")
+        return dict(normal(call, attempt), text="Rain. Snow! If I said red, sunny. 4 not cup.")
     if role == "namer":
         if turn == 2:
             text = call["messages"][0]["content"]
             assert ("[...]" in text) == (problem == "trace")
         names = ["Ra", "in", "sunny", "4", "not", "cup", "red", "wind"] if turn == 1 else ["Snow"]
-        return dict(status="ok", text=json.dumps(dict(words=names)))
+        return dict(normal(call, attempt), text=json.dumps(dict(words=names)))
     if role == "checker":
         if problem == "unreadable":
-            return dict(status="ok", text="?")
+            return dict(normal(call, attempt), text="?")
         answer = dict(trace="no", meaning_changed="no")
         if problem == "persistent":
             answer["meaning_changed"] = "yes"
         elif turn == 1:
             answer[problem] = "yes"
-        return dict(status="ok", text=json.dumps(answer))
-    return dict(status="ok", text='{{"cup":"blue?"}}')
+        return dict(normal(call, attempt), text=json.dumps(answer))
+    return dict(normal(call, attempt), text='{{"cup":"blue?"}}')
 """)
     t.provider = f"fake:{provider}"
     t.run()
@@ -65,7 +65,7 @@ def test_sorter_failure_limit_then_corrected_instruction(tmp_path: Path) -> None
 from tests.fake import reply as normal
 def reply(call, attempt):
     if call["role"] == "sorter" and not call["record_id"].startswith("known-"):
-        return dict(status="ok", text="bad")
+        return dict(normal(call, attempt), text="bad")
     return normal(call, attempt)
 """)
     t.cli("measure", "--provider", f"fake:{script}", expect="HELPER_FAILED")

@@ -4,22 +4,11 @@ from collections.abc import Callable
 from dataclasses import asdict
 from itertools import groupby
 
-from .calls import Calls, messages, provider
+from .calls import Calls, messages, provider, verify_turn
 from .cost import Case, helper_cases, helpers
 from .labels import sample
 from .study import Json, Record, Refusal, Result, Sorting, State, Study, append
 from .trail import Trail
-
-
-def verify_turn(study: Study, row: Json, planned: list[Json]) -> None:
-    sent = row.get("sent", row.get("messages"))
-    settings = sent if isinstance(sent, dict) else {}
-    if settings.get("messages", sent) != planned:
-        raise Refusal("SENT_DIFFERS", "The transport changed a message.")
-    model = study.plan["models"][row["role"]]
-    for key in ("model", "company", "settings"):
-        if row.get(key) != model[key] or settings.get(key, model[key]) != model[key]:
-            raise Refusal("SETTINGS_DIFFER", "The model or its settings changed.")
 
 
 def audit(calls: Calls, games: list[Record]) -> dict[str, Result]:
@@ -81,11 +70,7 @@ def helper(calls: Calls, record: str) -> Callable[[str, int, str, str], Json | N
             return data.get(study.plan["answer_key"]["sorter"]) in values
 
         planned = messages(study.instruction(role, message, hidden))
-        answer = calls.ask(record, role, turn, planned, valid)
-        row = calls.last[calls.key(record, role, turn)]
-        if row["event"] == "answered":
-            verify_turn(study, row, planned)
-        return answer
+        return calls.ask(record, role, turn, planned, valid)
 
     return ask
 
