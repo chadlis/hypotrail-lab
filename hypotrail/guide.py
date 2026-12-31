@@ -7,7 +7,7 @@ from .labels import Labels
 from .proofs import Proofs
 from .run import new_run_problems
 from .study import Json, Refusal, State, Study, rows
-from .trail import Trail
+from .trail import OFFLINE, Trail
 from .validation import open_fields
 
 
@@ -47,10 +47,12 @@ def _position(study: Study, state: State, proofs: Proofs, done: list[str]) -> St
     if not state.freezes or files != state.freezes[-1].files:
         return Step("freeze", "together", "freeze", "The files passed check. Agree on the freeze.")
     completed("freeze", "freeze")
-    if not Trail(state.closed.parent, study).arrived(len(state.freezes)):
+    arrived = Trail(state.closed.parent, study).arrived(len(state.freezes))
+    if arrived is False:
         return Step("push", "program", "freeze", "The remote does not have the freeze. Retry the freeze.")
+    blocks = [OFFLINE] if arrived is None else []
     if not state.runs:
-        return Step("run", "together", "run", "The freeze arrived. Agree on starting the run.")
+        return Step("run", "together", "run", "Agree on starting the run.", blocks)
 
     run = state.runs[-1]
     if run.finished:
@@ -58,9 +60,10 @@ def _position(study: Study, state: State, proofs: Proofs, done: list[str]) -> St
     if pending_calls(rows(state.closed / "calls.jsonl")):
         # A helper lookup must resume measurement. A completed run cannot start again.
         command = "measure" if run.finished else "run"
-        return Step("pending", "author", command, "A call has no known outcome. Arrange a lookup before continuing.")
+        return Step("pending", "author", command, "A call has no known outcome. Arrange a lookup before continuing.",
+                    blocks if not run.finished else [])
     if not run.finished:
-        return Step("run", "program", "run", "Resume the stopped run.")
+        return Step("run", "program", "run", "Resume the stopped run.", blocks)
     if run.failure != "TOO_MANY_LOST":
         if run.failure and not (run.failure == "HELPER_FAILED" and run.helpers_available):
             exits = []
@@ -123,5 +126,5 @@ def guide(study: Study, state: State, name: str | None, show: bool,
         message = step["do"]
         if kind == "examples":
             message += f" Use next --show {step['name']} to see the next example."
-        return Step(step["name"], "author", command, message, left=proofs.left(step)).reply(done)
+        return Step(step["name"], "author", command, message, current.blocks, proofs.left(step)).reply(done)
     return current.reply(done)

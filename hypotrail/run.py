@@ -6,7 +6,7 @@ from uuid import uuid4
 from .calls import Calls, messages, provider
 from .cost import game_costs, helpers
 from .study import Json, Record, Refusal, Run, State, Study, append, require_no
-from .trail import Trail
+from .trail import OFFLINE, Trail
 
 
 def missing_records(study: Study, state: State, saved: int) -> list[Record]:
@@ -74,8 +74,9 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
     if new and previous and previous.number > 1 and not previous.finished and previous.reason == reason:
         new = False
     problems = []
-    if not trail.arrived(len(state.freezes)):
-        problems.append(("NOT_PUSHED", "The remote does not have this freeze."))
+    arrived = trail.arrived(len(state.freezes))
+    if not arrived:
+        problems.append(("NOT_PUSHED", OFFLINE if arrived is None else "The remote does not have this freeze."))
     if new:
         if not reason:
             problems.append(("REASON_MISSING", "Give a reason to run again."))

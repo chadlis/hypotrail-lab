@@ -91,8 +91,14 @@ def test_next_rechecks_the_current_files_and_remote(tmp_path: Path) -> None:
     t = Trial(tmp_path)
     t.start()
     offline = t.remote.rename(tmp_path / "offline.git")
+    run = where(t, "run", "together", "run")
+    assert "remote does not answer" in " ".join(run["blocks"]).lower()
+    t.run(expect="NOT_PUSHED")
+    git(tmp_path, "init", "--bare", "-q", str(t.remote))
     where(t, "push", "program", "freeze")
+    t.remote.rename(tmp_path / "empty.git")
     offline.rename(t.remote)
+    assert not where(t, "run", "together", "run")["blocks"]
     (t.study / "spare").touch()
     assert "FILE_NOT_LISTED" in str(where(t, "plan", "together", "check")["blocks"])
     (t.study / "spare").unlink()
@@ -111,3 +117,14 @@ def test_bad_next_arguments(tmp_path: Path, args: tuple[str, ...]) -> None:
     t = Trial(tmp_path, guided=True)
     t.cli("next", *args, expect="BAD_ARGUMENT")
     assert not t.work.exists()
+
+
+def test_offline_after_the_run(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    t.start()
+    t.run()
+    t.remote.rename(tmp_path / "offline.git")
+    assert not where(t, "measure", "program", "measure")["blocks"]
+    t.measure()
+    assert not where(t, "label", "author", "label", 4)["blocks"]

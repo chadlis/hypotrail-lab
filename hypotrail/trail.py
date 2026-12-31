@@ -14,6 +14,7 @@ from .study import Json, Refusal, Study, now, rows
 _STEPS = {"check", "freeze", "start", "stop", "end", "measure", "sort", "look", "final", "release"}
 
 _FREEZES = "refs/hypotrail/freezes/"
+OFFLINE = "The remote does not answer. Reconnect before running."
 
 
 def _freeze_refs(remote: str) -> str:
@@ -248,17 +249,13 @@ class Trail:
         last = json.loads(self._bytes("cat-file", "blob", f"{commit}:steps.jsonl").splitlines()[-1])
         return all(last.get(k) == v for k, v in entry.items() if k not in ("time", "delayed"))
 
-    def _accepted_freeze(self, remote: str, branch: str, refs: list[str]) -> str:
-        # Only the destination of this push can confirm one of our own commits.
-        if not refs:
-            return ""
+    def _remote_tip(self, remote: str, branch: str) -> str | None:
+        """An empty tip means a missing branch. None means the remote did not answer."""
         try:
             tip = self._git("ls-remote", "--refs", "--", remote, branch).split()
         except subprocess.CalledProcessError:
-            return ""
-        if len(tip) == 2 and tip[1] == branch and any(ref.endswith("/" + tip[0]) for ref in refs):
-            return tip[0]
-        return ""
+            return None
+        return tip[0] if len(tip) == 2 and tip[1] == branch else ""
 
     def _commit(self, entry: Json, message: str, additions: dict[str, bytes],
                 remote: str, number: int) -> bool:
@@ -278,7 +275,11 @@ class Trail:
         if refs and not number:
             prefix = _freeze_refs(self._git("remote", "get-url", "origin"))
             refs = [ref for ref in refs if ref.startswith(prefix)]
-        accepted = self._accepted_freeze(remote, branch, refs)
+        accepted = ""
+        if refs:
+            tip = self._remote_tip(remote, branch)
+            if tip and any(ref.endswith("/" + tip) for ref in refs):
+                accepted = tip
         if not additions and not accepted:
             return self._push(parent, remote, branch, False, refs)
         # A rejected freeze must leave the previous tip and files untouched.
@@ -332,11 +333,14 @@ class Trail:
             self._git("update-ref", "-d", ref)
         return True
 
-    def arrived(self, number: int) -> bool:
+    def arrived(self, number: int) -> bool | None:
+        """An unreachable remote tells us nothing about the freeze."""
         try:
             freeze = (self.closed / f"freeze-{number}.sha").read_text()
             branch = self._git("symbolic-ref", "HEAD")
-            remote = self._git("ls-remote", "--exit-code", "origin", branch).split()[0]
+            remote = self._remote_tip("origin", branch)
+            if not remote:
+                return None if remote is None else False
             self._git("merge-base", "--is-ancestor", freeze, remote)
             return True
         except (OSError, subprocess.CalledProcessError):
