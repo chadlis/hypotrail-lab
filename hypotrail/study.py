@@ -108,6 +108,9 @@ class Run:
     decision: str = ""
     look: int = 0
     final: bool = False
+    published_result: str = ""
+    history: list[Json] = field(default_factory=list)
+    first_helper_test_failed: bool = False
     helper_failures: list[int] = field(default_factory=list)
     helper_revision: int = 0
 
@@ -134,7 +137,7 @@ class State:
 
     def blind(self) -> bool:
         calls = self.closed / "calls.jsonl"
-        if not self.runs or self.runs[-1].final or not calls.exists():
+        if not self.runs or self.runs[-1].published_result or not calls.exists():
             return False
         with calls.open() as file:
             return any(json.loads(line)["run"] == self.runs[-1].number for line in file)

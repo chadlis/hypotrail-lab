@@ -40,7 +40,8 @@ def count(study: Study, state: State, labels: list[Json]) -> dict[str, Counts]:
             counts.model_wrong += wrong
             counts.model_hints += value in hints and hints[value] != result.chosen
             counts.model_failed += result.model_failed
-            counts.not_blind += not result.blind
+            counts.not_blind += not (result.blind and hand.get(key, {}).get("blind", True)
+                                     and again.get(key, {}).get("blind", True))
             counts.with_mark += result.marks_hidden
             if key in hand:
                 author = hand[key]
@@ -93,6 +94,8 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
         "disagreements": answer.disagreements if answer else None,
         "probability_of_a_drop": answer.probability_of_a_drop if answer else None,
         "status": "exploratory" if run.exploratory else study.plan["comparisons"][0]["status"],
+        "earlier_results": [r for r in run.history if r["freeze"] < len(state.freezes)],
+        "first_helper_test_failed": run.first_helper_test_failed,
         "runs": [dict(number=r.number, reason=r.reason, counts=r == run) for r in state.runs],
         "freezes": [dict(number=f.number, reason=f.reason, seen=f.seen, changes=f.changes)
                     for f in state.freezes],
@@ -145,9 +148,19 @@ def markdown(study: Study, report: Json) -> str:
         changes = ", ".join(freeze["changes"]) or "no changes"
         reason = freeze["reason"] or "initial plan"
         lines.append(f"Freeze {freeze['number']} — {changes} ({reason}). Already seen — {freeze['seen']}")
+    for earlier in report["earlier_results"]:
+        text = f"Freeze {earlier['freeze']}"
+        if earlier["look"]:
+            text += (f", look {earlier['look']}, gave {earlier['result']} "
+                     f"with interval [{earlier['low']:.8g}, {earlier['high']:.8g}].")
+        else:
+            text += " gave too_many_lost before sorting."
+        lines.append(text)
     for run in report["runs"]:
         status = "counts" if run["counts"] else "does not count"
         lines.append(f"Run {run['number']} {status} ({run['reason'] or 'initial run'}).")
+    if report["first_helper_test_failed"]:
+        lines.append("The first helper test failed.")
     lines.append("Choice, transport and copy checks passed. " +
                  ("Loss, helper and independent calculation checks passed." if report["look"]
                   else "The loss check failed. Helper checks were skipped."))
@@ -197,6 +210,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     answer = None
     if run.failure == "TOO_MANY_LOST" and final:
         groups = count(study, state, [])
+        run.exploratory |= run.published_result in ("found", "not_found")
     else:
         if final and run.decision not in ("found", "not_found"):
             raise Refusal("STAGE_OPEN", "Finish the required looks first.")
@@ -207,16 +221,24 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
             raise Refusal("LABELS_MISSING", "Finish the current hand sample first.")
         groups = count(study, state, list(labels.saved.values()))
         look = 2 if run.decision == "sort_more" else run.look or 1
+        if look == 2 and any(g.hand_checked != g.readable for g in groups.values()):
+            raise Refusal("LABELS_MISSING", "Sort every readable message before the second look.")
         answer = study.functions.decide(study, groups, look)
         compare(second, study, state, answer)
-        if not final:
-            trail.record("look")
-            run.decision = answer.decision
-            run.look = look
-            state.save()
-            if run.decision == "sort_more":
-                return "SORT_MORE", "Sort the remaining messages and repeat sample.", {}
-            return "FINISHED", "Ready for the final report.", {}
+
+    result = dict(freeze=len(state.freezes), look=answer.look if answer else None,
+                  result=answer.decision if answer else "too_many_lost",
+                  low=answer.low if answer else None, high=answer.high if answer else None)
+    if not run.history or run.history[-1] != result:
+        run.history.append(result)
+    if answer and not final:
+        trail.record("look")
+        run.decision = answer.decision
+        run.look = answer.look
+        state.save()
+        if run.decision == "sort_more":
+            return "SORT_MORE", "Sort the remaining messages and repeat sample.", {}
+        return "FINISHED", "Ready for the final report.", {}
 
     data = summary(study, state, groups, answer)
     reports = {"report.json": (json.dumps(data, indent=2) + "\n").encode(),
@@ -227,5 +249,6 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     for name, content in reports.items():
         (public / name).write_bytes(content)
     run.final = True
+    run.published_result = data["result"]
     state.save()
     return "DONE", "Final report written.", {}

@@ -10,8 +10,9 @@ Use Python 3.11 or later and Git on a system with `flock`, such as Linux
 or macOS. Each command locks the work folder, including during interactive
 sorting. A second command returns `BUSY` until the first exits or is killed.
 
-From the project root, run these commands in a shell. They use a temporary study copy, a scripted fake and a local
-Git repository for the trail. They need no model account.
+From the project root, run these commands in a shell. They use a temporary
+study copy, a scripted fake and a local Git repository for the trail. They
+need no model account.
 
 ```sh
 python -m venv .venv
@@ -40,6 +41,13 @@ same look command again. After `FINISHED`, run
 study report --final --second tests/second.py
 cat "$demo/work/public/report.md"
 ```
+
+A freeze records the study, the Python version and the hashes of Hypotrail’s
+Python files. After a change, check and freeze again. For a choice reader
+fix, keep the old cases and add a case the old reader gets wrong. Run and
+measure again to pick up any newly readable games. The next final report
+includes the earlier results. Once you have seen a final report, giving
+another label in that run makes the comparison exploratory.
 
 The example uses a **test stand-in** in `tests/second.py`. A real study
 needs an independently written calculation. Keep `work/closed` private.

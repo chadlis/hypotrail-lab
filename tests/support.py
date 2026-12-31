@@ -20,6 +20,18 @@ class Trial:
         self.plan: dict[str, Any] = json.loads((self.study / "plan.json").read_text())
         subprocess.run(["git", "init", "--bare", "-q", self.remote], check=True)
 
+    def small(self) -> None:
+        self.plan["stages"][0].update(layouts=2, repeats=2)
+        self.plan["hand_labels"].update(first={"plain": 2, "note": 2}, again=2)
+        self.plan["checks"][0]["limit"] = 0.25
+
+    def add_choice_case(self, text: str, choice: str | None) -> None:
+        path = self.study / self.plan["known_cases"]
+        known = json.loads(path.read_text())
+        known["choices"]["cases"].append({"text": text, "choice": choice})
+        known["choices"]["must_be_right"] += 1
+        path.write_text(json.dumps(known))
+
     def save(self) -> None:
         (self.study / "plan.json").write_text(json.dumps(self.plan))
 

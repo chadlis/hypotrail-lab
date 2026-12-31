@@ -16,29 +16,73 @@ class Item:
     phase: str
 
 
+def draw(study: Study, groups: dict[str, str], previous: list[Item],
+         rng: random.Random) -> list[tuple[str, str]]:
+    plan = study.plan["hand_labels"]
+    if previous:
+        # Keep the draw in order. New readable games join the end of the queue.
+        order = [i.record_id for i in previous if i.phase != "again" and i.record_id in groups]
+        drawn = set(order)
+        order.extend(key for key in groups if key not in drawn)
+    else:
+        order = []
+        for group in study.groups:
+            ids = [key for key, name in groups.items() if name == group]
+            rng.shuffle(ids)
+            order.extend(ids)
+
+    first, rest = [], []
+    needed = plan["first"].copy()
+    for key in order:
+        group = groups[key]
+        if needed[group]:
+            first.append(key)
+            needed[group] -= 1
+        else:
+            rest.append(key)
+    if not previous:
+        rng.shuffle(first)
+        rng.shuffle(rest)
+    again = [i.record_id for i in previous if i.phase == "again" and i.record_id in groups][:plan["again"]]
+    available = [key for key in first + rest if key not in again]
+    again.extend(rng.sample(available, plan["again"] - len(again)))
+    return [(phase, key) for phase, keys in (("first", first), ("rest", rest), ("again", again)) for key in keys]
+
+
 def sample(study: Study, state: State, results: dict[str, Result]) -> None:
     run = state.runs[-1]
     path = state.closed / f"sample-{run.number}.json"
-    if path.exists():
-        return
     seed = (state.closed / f"seed-{run.freeze}.txt").read_text()
     rng = random.Random(f"labels-{seed}-{run.number}")
-    first, rest = [], []
-    plan = study.plan["hand_labels"]
-    games = state.records()
-    for group in study.groups:
-        ids = [g.record_id for g in games if g.group == group and results[g.record_id].status == "ok"]
-        rng.shuffle(ids)
-        n = plan["first"][group]
-        first.extend(ids[:n])
-        rest.extend(ids[n:])
-    rng.shuffle(first)
-    rng.shuffle(rest)
-    again = rng.sample(first + rest, plan["again"])
-    numbers = iter(rng.sample(range(100000000, 1000000000), len(first + rest + again)))
-    items = [asdict(Item(next(numbers), key, phase))
-             for phase, keys in (("first", first), ("rest", rest), ("again", again)) for key in keys]
-    path.write_text(json.dumps(items))
+    groups = {g.record_id: g.group for g in state.records() if results[g.record_id].status == "ok"}
+    previous = [Item(**r) for r in json.loads(path.read_text())] if path.exists() else []
+    passes = draw(study, groups, previous, rng)
+    candidates = rng.sample(range(100000000, 1000000000), len(passes))
+
+    journal = state.closed / "labels.jsonl"
+    history = rows(journal)
+    saved = {(r["record_id"], r["pass"] == "again"): r for r in history}
+    numbers = {(i.record_id, i.phase == "again"): i.number for i in previous}
+    used = set(numbers.values()) | {r["number"] for r in history}
+    items = []
+    seq = len(history)
+    for (phase, key), number in zip(passes, candidates):
+        slot = (key, phase == "again")
+        if slot in numbers:
+            number = numbers[slot]
+        else:
+            while number in used:
+                number = rng.randrange(100000000, 1000000000)
+            used.add(number)
+        items.append(asdict(Item(number, key, phase)))
+        # Reuse the latest author correction, including doubt, without another question.
+        old = saved.get(slot)
+        if old and (old["pass"] != phase or old["number"] != number):
+            seq += 1
+            append(journal, old | {"seq": seq, "number": number, "pass": phase, "replaces": old["seq"]})
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(items))
+    temp.replace(path)
 
 
 class Labels:
@@ -53,8 +97,9 @@ class Labels:
         self.path = state.closed / "labels.jsonl"
         history = rows(self.path)
         self.seq = len(history)
-        ids = {item.record_id for item in self.items}
-        self.saved = {r["number"]: r for r in history if r["record_id"] in ids}
+        self.state = state
+        numbers = {item.number: item.record_id for item in self.items}
+        self.saved = {r["number"]: r for r in history if numbers.get(r["number"]) == r["record_id"]}
         self.waiting = [i for i in self.items if i.number not in self.saved
                         and (i.phase == "first" or run.decision == "sort_more")]
         self.timer = state.closed / "shown.json"
@@ -80,11 +125,16 @@ class Labels:
         time = now()
         seconds = (datetime.fromisoformat(time) - datetime.fromisoformat(shown.get("time", time))).total_seconds()
         self.seq += 1
+        run = self.state.runs[-1]
         row = {"seq": self.seq, "time": time, "number": number, "record_id": item.record_id,
                "pass": item.phase, "value": value, "doubt": doubt, "seconds": seconds,
+               "blind": not run.published_result,
                "replaces": previous["seq"] if previous else None}
         append(self.path, row)
         self.saved[number] = row
+        if run.published_result and not run.exploratory:
+            run.exploratory = True
+            self.state.save()
         if not previous:
             self.waiting.pop(0)
         if finish:

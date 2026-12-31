@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 from contextlib import ExitStack
+from copy import copy
 from pathlib import Path
 from typing import NoReturn
 
@@ -37,6 +38,31 @@ def check(root: Path, state: State) -> tuple[str, str, Json]:
     return "DONE", message, data
 
 
+def choice_correction(study: Study, previous: Path) -> bool:
+    """Only added cases and their threshold may accompany a reader fix."""
+    old = json.loads((previous / study.plan["known_cases"]).read_text())
+    choices = study.known["choices"]
+    before = old["choices"]
+    cases = choices["cases"]
+    threshold = choices["must_be_right"]
+    old["choices"] = before | {"cases": cases, "must_be_right": threshold}
+    if old != study.known or threshold < before["must_be_right"]:
+        return False
+    added = cases.copy()
+    for case in before["cases"]:
+        if case not in added:
+            return False
+        added.remove(case)
+    if not added:
+        return False
+
+    original = copy(study)
+    original.plan = json.loads((previous / "plan.json").read_text())
+    play = study.functions.play
+    return (all(play(study, c["text"]) == c["choice"] for c in cases)
+            and any(play(original, c["text"]) != c["choice"] for c in cases))
+
+
 def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -> tuple[str, str, Json]:
     files = study.fingerprints()
     problems = []
@@ -62,20 +88,24 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
     (state.closed / f"seed-{number}.txt").write_text(str(seed))
     (state.closed / "plan.json").write_bytes(study.files["plan.json"])
     state.freezes.append(Freeze(number, args.reason, args.seen, files, changes))
-    if state.runs:
+    if state.runs and changes:
         run = state.runs[-1]
-        run.exploratory |= bool(set(changes) - {"choice_pattern"})
+        paths = study.plan["instructions"]
+        helpers = {paths[role] for role in ("namer", "checker", "sorter")} - {paths["rule"]}
+        helper_fix = (run.first_helper_test_failed and run.helper_failures == [run.helper_revision or run.freeze]
+                      and set(changes) <= helpers)
+        reader_fix = (set(changes) == {"choice_pattern", study.plan["known_cases"]}
+                      and choice_correction(study, trail.root / f"freeze-{number - 1}"))
+        run.exploratory |= not (reader_fix or helper_fix)
         if "choice_pattern" in changes:
             run.finished = False
         # A new seed alone must not grant a retry on the helper cases.
-        instructions = {"instructions", *study.plan["instructions"].values()}
-        if instructions.intersection(changes):
+        if {"instructions", *paths.values()}.intersection(changes):
             run.helper_revision = number
-        if changes:
-            run.measured = run.final = False
-            run.decision, run.look = "", 0
-            if run.failure == "TOO_MANY_LOST":
-                run.failure = ""
+        run.measured = run.final = False
+        run.decision, run.look = "", 0
+        if run.failure == "TOO_MANY_LOST":
+            run.failure = ""
     state.save()
     return "DONE", "Study frozen.", {"freeze": f"freeze-{number}"}
 

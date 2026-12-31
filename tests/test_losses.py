@@ -7,15 +7,9 @@ import pytest
 from tests.support import Trial
 
 
-def small(t: Trial) -> None:
-    t.plan["stages"][0].update(layouts=2, repeats=2)
-    t.plan["hand_labels"].update(first={"plain": 2, "note": 2}, again=2)
-    t.plan["checks"][0]["limit"] = 0.25
-
-
 def test_loss_boundary_and_probabilities(tmp_path: Path) -> None:
     t = Trial(tmp_path)
-    small(t)
+    t.small()
     t.start()
     provider = tmp_path / "loss.py"
     provider.write_text("""
@@ -59,7 +53,7 @@ def reply(call, attempt):
 
 def test_too_many_lost_bypasses_sorting(tmp_path: Path) -> None:
     t = Trial(tmp_path)
-    small(t)
+    t.small()
     t.start()
     provider = tmp_path / "lost.py"
     provider.write_text("""
@@ -90,7 +84,7 @@ def reply(call, attempt):
 
 def test_pattern_fix_reuses_answers(tmp_path: Path) -> None:
     t = Trial(tmp_path)
-    small(t)
+    t.small()
     t.start()
     file = tmp_path / "unusual.py"
     file.write_text("""
@@ -105,6 +99,7 @@ def reply(call, attempt):
     t.measure("TOO_MANY_LOST")
     before = len(t.log("calls"))
     t.plan["choice_pattern"] = "cup[:=] (red|blue)"
+    t.add_choice_case("Cup= red", "red")
     t.revise("read another punctuation mark")
     t.run()
     extra = t.log("calls")[before:]
@@ -117,4 +112,4 @@ def reply(call, attempt):
     t.report("--look", "FINISHED")
     t.report("--final")
     assert t.public()["status"] == "confirmatory"
-    assert t.public()["freezes"][1]["changes"] == ["choice_pattern"]
+    assert t.public()["freezes"][1]["changes"] == [t.plan["known_cases"], "choice_pattern"]
