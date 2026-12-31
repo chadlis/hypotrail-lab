@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import re
@@ -21,6 +22,25 @@ class Refusal(Exception):
 def require_no(problems: list[tuple[str, str]]) -> None:
     if problems:
         raise Refusal(problems[0][0], " ".join(f"{code} {why}" for code, why in problems))
+
+
+def _check_imports(source: bytes) -> None:
+    allowed = (sys.stdlib_module_names | {"hypotrail"}) - {"importlib"}
+    dynamic = {"importlib", "__import__"}
+    for node in ast.walk(ast.parse(source, filename="functions.py")):
+        if isinstance(node, ast.Import):
+            blocked = any(item.name.partition(".")[0] not in allowed for item in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            blocked = (node.level != 0 or (node.module or "").partition(".")[0] not in allowed
+                       or any(item.name in dynamic for item in node.names))
+        elif isinstance(node, ast.Name):
+            blocked = node.id in dynamic
+        elif isinstance(node, ast.Attribute):
+            blocked = node.attr in dynamic
+        else:
+            continue
+        if blocked:
+            raise Refusal("IMPORT_NOT_FROZEN", f"Unsupported import in functions.py at line {node.lineno}.")
 
 
 def load_python(path: Path, source: bytes) -> ModuleType:
@@ -58,6 +78,7 @@ class Study:
         self.groups: list[str] = self.stage["groups"]
         self.known: Json = json.loads(self.files[self.plan["known_cases"]])
         self.layouts: list[Json] = json.loads(self.files[self.plan["texts"]["layouts"]])
+        _check_imports(self.files["functions.py"])
         self.functions = load_python(root / "functions.py", self.files["functions.py"])
 
     def text(self, path: str) -> str:
