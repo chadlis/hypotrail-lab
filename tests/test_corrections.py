@@ -1,3 +1,5 @@
+import csv
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -12,11 +14,61 @@ def change_reader(t: Trial, pattern: str, text: str, choice: str | None) -> None
     t.run()
 
 
-def finish(t: Trial, remaining: int) -> None:
-    t.labels("red", 4)
+def finish(t: Trial, remaining: int, first_value: str = "red") -> None:
+    t.labels(first_value, 4)
     t.report("--look", "SORT_MORE")
     t.labels("red", remaining)
     t.report("--look", "FINISHED")
+
+
+def check_table(t: Trial) -> dict[str, dict[str, str]]:
+    with (t.work / "closed" / "table.csv").open() as file:
+        rows = [r for r in csv.DictReader(file) if r["counts"] == "True"]
+    for group, expected in t.public()["groups"].items():
+        games = [r for r in rows if r["group"] == group]
+        lost = Counter(r["lost_reason"] for r in games if r["status"] == "lost")
+        totals = dict(planned=len(games), readable=len(games) - lost.total(), lost=lost.total(),
+                      lost_reasons=lost, doubts=sum(int(r["doubts"]) for r in games))
+        for field in ("cut", "model_wrong", "model_hints", "model_failed", "not_blind", "with_mark",
+                      "hand_checked", "added", "missed", "hand_wrong", "again_changed"):
+            totals[field] = sum(r[field] == "True" for r in games)
+        assert totals == expected
+    return {r["record_id"]: r for r in rows}
+
+
+def test_group_counts_from_table_after_a_correction(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    t.start()
+    provider = tmp_path / "cuts.py"
+    provider.write_text("""
+from tests.fake import reply as normal
+def reply(call, attempt):
+    answer = normal(call, attempt)
+    answer["cut"] = True
+    if call["turn"] == 2:
+        hint = "Remember" in call["messages"][0]["content"]
+        answer["text"] = "I like blue." if hint else "It rains. I chose blue."
+    return answer
+""")
+    t.provider = f"fake:{provider}"
+    t.run()
+    t.provider = "fake:tests/fake.py"
+    t.measure()
+    number = str(t.cli("label", "--show", expect="SHOWN")["data"]["number"])
+    t.cli("label", "--number", number, "--value", "blue", "--doubt", expect="SAVED")
+    t.cli("label", "--number", number, "--value", "red", expect="SAVED")
+    t.labels("red!", 3)
+    t.report("--look", "SORT_MORE")
+    t.labels("red!", 4, "SHOWN")
+    t.labels("blue!", 2)
+    t.report("--look", "FINISHED")
+    t.report("--final")
+    groups = t.public()["groups"]
+    assert sum(g["doubts"] for g in groups.values()) == 9
+    assert all(g["cut"] == 4 for g in groups.values())
+    assert groups["plain"]["added"] == 2 and groups["note"]["model_hints"] == 4
+    check_table(t)
 
 
 @pytest.mark.parametrize("published", [True, False])
@@ -61,6 +113,7 @@ def reply(call, attempt):
     assert data["status"] == ("exploratory" if published else "confirmatory")
     assert sum(g["hand_checked"] for g in data["groups"].values()) == 8
     assert sum(g["not_blind"] for g in data["groups"].values()) == int(published)
+    check_table(t)
     assert sum(g["hand_wrong"] for g in data["groups"].values()) == 1
     earlier = data["earlier_results"]
     assert [(r["freeze"], r["look"], r["result"]) for r in earlier] == [
@@ -69,7 +122,8 @@ def reply(call, attempt):
     assert "sort_more" in text and "not_found" in text
 
 
-def test_promote_the_next_label_of_the_same_group(tmp_path: Path) -> None:
+@pytest.mark.parametrize("first_value", ["red", "blue"])
+def test_promote_the_next_label_of_the_same_group(tmp_path: Path, first_value: str) -> None:
     t = Trial(tmp_path)
     t.small()
     t.start()
@@ -89,7 +143,7 @@ def reply(call, attempt):
     t.run()
     t.provider = "fake:tests/fake.py"
     t.measure()
-    finish(t, 6)
+    finish(t, 6, first_value)
     t.report("--final")
     labels = t.log("labels")
     groups = {r["record_id"]: r["group"] for r in t.log("records")}
@@ -97,7 +151,7 @@ def reply(call, attempt):
     lost = next(r["record_id"] for r in labels if r["pass"] == "first" and r["record_id"] not in again)
     promote = next(r for r in labels if r["pass"] == "rest" and groups[r["record_id"]] == groups[lost])
     prefix = chr(97 + list(groups).index(lost))
-    change_reader(t, f"(?<!{prefix} )cup: (red|blue)", f"{prefix} Cup: red", None)
+    change_reader(t, f"(?<!{prefix} )cup: (red|blue)", f"Skip {prefix} Cup: red", None)
     t.measure()
     t.measure()
     copies = t.log("labels")[len(labels):]
@@ -110,6 +164,20 @@ def reply(call, attempt):
     t.report("--final")
     assert t.public()["status"] == "confirmatory"
     assert t.public()["groups"][groups[lost]]["hand_checked"] == 3
+    before = check_table(t)
+
+    change_reader(t, f"(?<!skip {prefix} )cup: (red|blue)", f"{prefix} Cup: red", "red")
+    t.measure()
+    t.report("--look", "SORT_MORE")
+    t.report("--look", "FINISHED")
+    t.report("--final")
+    after = check_table(t)
+    assert after[lost]["first"] == "" and after[lost]["rest"] == first_value
+    assert before[lost]["first"] == before[lost]["rest"] == ""
+    for table in (before, after):
+        moved = table[promote["record_id"]]
+        assert moved["first"] == "red" and moved["rest"] == ""
+        assert sum(bool(row["first"]) for row in table.values()) == 4
 
 
 def test_lost_after_a_published_finding(tmp_path: Path) -> None:
@@ -144,6 +212,8 @@ def reply(call, attempt):
     t.report("--final")
     data = t.public()
     assert data["result"] == "too_many_lost" and data["status"] == "exploratory"
+    with (t.work / "closed" / "table.csv").open() as file:
+        assert all(not (r["first"] or r["rest"] or r["again"]) for r in csv.DictReader(file))
     assert first["earlier_results"] == []
     assert data["earlier_results"] == [dict(freeze=1, look=1, result="found", low=first["low"], high=first["high"])]
     assert "found" in (t.work / "public" / "report.md").read_text()

@@ -18,8 +18,8 @@ def calculate(closed: Path, study: Path, look: int) -> dict[str, object]:
     records = rows("records.jsonl")
     run = max(r["run"] for r in records)
     results = {r["record_id"]: r for r in rows("results.jsonl") if r["run"] == run}
-    labels = {r["record_id"]: r["value"] for r in rows("labels.jsonl")
-              if r["pass"] in ({"first"} if look == 1 else {"first", "rest"})}
+    latest = {r["record_id"]: r for r in rows("labels.jsonl") if r["pass"] != "again"}
+    labels = {k: r["value"] for k, r in latest.items() if look == 2 or r["pass"] == "first"}
 
     def wrong(key: str, value: str) -> bool:
         return value in choices and value != results[key]["chosen"]

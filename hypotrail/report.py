@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from .labels import Labels
@@ -15,48 +15,57 @@ from .study import Counts, Decision, Json, Refusal, State, Study, rows
 from .trail import Trail
 
 
-def count(study: Study, state: State, labels: list[Json]) -> dict[str, Counts]:
-    games = state.records()
-    results = state.results()
+def count(study: Study, state: State, labels: list[Json]) -> tuple[dict[str, Counts], list[Json]]:
+    """Sum the same per-game contributions that go into the table."""
+    games = rows(state.closed / "records.jsonl")
+    results = {r["record_id"]: r for r in rows(state.closed / "results.jsonl")}
+    current = state.runs[-1].number
+    for run in state.runs[:-1]:
+        if run.measured and run.failure != "TOO_MANY_LOST":
+            prior = Labels(replace(state, runs=[run]))
+            labels = [*labels, *prior.saved.values()]
+    # First and rest share one author judgement. A move replaces the old pass.
+    hand = {r["record_id"]: r for r in labels if r["pass"] != "again"}
+    again = {r["record_id"]: r for r in labels if r["pass"] == "again"}
     cuts = {r["record_id"] for r in rows(state.closed / "calls.jsonl")
             if r["role"] == "tested" and r.get("cut")}
     hints = {r["value"]: r["hint_of"] for r in study.results if "hint_of" in r}
     choices = set(study.plan["choices"]) - hints.keys()
-    hand = {r["record_id"]: r for r in labels if r["pass"] != "again"}
-    again = {r["record_id"]: r for r in labels if r["pass"] == "again"}
-    groups = {}
-    for group in study.groups:
-        ids = [g.record_id for g in games if g.group == group]
-        lost = Counter(results[k].lost_reason for k in ids if results[k].lost_reason is not None)
-        n = sum(lost.values())
-        counts = Counts(len(ids), len(ids) - n, n, {str(k): v for k, v in lost.items()},
-                        len(cuts.intersection(ids)))
-        for key in ids:
-            result = results[key]
-            if result.status == "lost":
-                continue
-            value = result.model_value
-            wrong = value in choices and value != result.chosen
-            counts.model_wrong += wrong
-            counts.model_hints += value in hints and hints[value] != result.chosen
-            counts.model_failed += result.model_failed
-            counts.not_blind += not (result.blind and hand.get(key, {}).get("blind", True)
-                                     and again.get(key, {}).get("blind", True))
-            counts.with_mark += result.marks_hidden
-            if key in hand:
-                author = hand[key]
-                error = author["value"] in choices and author["value"] != result.chosen
-                counts.hand_checked += 1
-                counts.hand_wrong += error
-                counts.doubts += author["doubt"]
-                if author["pass"] == "first":
-                    counts.added += wrong and not error
-                    counts.missed += error and not wrong
-                if key in again:
-                    counts.again_changed += author["value"] != again[key]["value"]
-                    counts.doubts += again[key]["doubt"]
-        groups[group] = counts
-    return groups
+    totals = {name: Counter[str]() for name in study.groups}
+    losses = {name: Counter[str]() for name in study.groups}
+    table = []
+    for game in games:
+        key = game["record_id"]
+        row = game | results.get(key, {})
+        readable = row.get("status") == "ok"
+        author = hand.get(key, {}) if readable else {}
+        repeat = again.get(key, {}) if author else {}
+        first = author.get("pass") == "first"
+        chosen, value = row.get("chosen"), row.get("model_value")
+        wrong = value in choices and value != chosen
+        error = author.get("value") in choices and author["value"] != chosen
+        blind = row.get("blind", False) and author.get("blind", True) and repeat.get("blind", True)
+        metrics = dict(
+            cut=key in cuts, model_wrong=wrong, model_hints=value in hints and hints[value] != chosen,
+            model_failed=row.get("model_failed", False), not_blind=readable and not blind,
+            with_mark=row.get("marks_hidden", False), hand_checked=bool(author), hand_wrong=error,
+            added=first and wrong and not error, missed=first and error and not wrong,
+            doubts=author.get("doubt", False) + repeat.get("doubt", False),
+            again_changed=bool(repeat) and author["value"] != repeat["value"],
+        )
+        row.update(metrics, counts=game["run"] == current, blind=blind,
+                   first=author.get("value") if first else None,
+                   rest=author.get("value") if not first else None, again=repeat.get("value"))
+        table.append(row)
+        if row["counts"]:
+            group = game["group"]
+            totals[group]["planned"] += 1
+            totals[group]["readable"] += readable
+            totals[group]["lost"] += not readable
+            totals[group].update(metrics)
+            if not readable:
+                losses[group][row["lost_reason"]] += 1
+    return {g: Counts(lost_reasons=dict(losses[g]), **totals[g]) for g in study.groups}, table
 
 
 def compare(second: Path | None, study: Study, state: State, answer: Decision) -> None:
@@ -174,22 +183,12 @@ def markdown(study: Study, report: Json) -> str:
     return "\n\n".join(lines) + "\n"
 
 
-def make_table(state: State) -> None:
-    results = {r["record_id"]: r for r in rows(state.closed / "results.jsonl")}
-    labels = {(r["record_id"], r["pass"]): r for r in rows(state.closed / "labels.jsonl")}
-    games = rows(state.closed / "records.jsonl")
-    fields = [*games[0], "counts", "status", "lost_reason", "chosen", "shown", "blind",
-              "marks_hidden", "model_value", "model_failed", "first", "rest", "again"]
+def make_table(state: State, table: list[Json]) -> None:
+    fields = list(dict.fromkeys(field for row in table for field in row))
     with (state.closed / "table.csv").open("w", newline="") as file:
         writer = csv.DictWriter(file, fields)
         writer.writeheader()
-        for game in games:
-            key = game["record_id"]
-            row = game | results.get(key, {})
-            row["counts"] = game["run"] == state.runs[-1].number
-            for phase in ("first", "rest", "again"):
-                row[phase] = labels.get((key, phase), {}).get("value")
-            writer.writerow(row)
+        writer.writerows(table)
 
 
 def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
@@ -209,7 +208,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     run = state.runs[-1]
     answer = None
     if run.failure == "TOO_MANY_LOST" and final:
-        groups = count(study, state, [])
+        groups, table = count(study, state, [])
         run.exploratory |= run.published_result in ("found", "not_found")
     else:
         if final and run.decision not in ("found", "not_found"):
@@ -219,7 +218,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
         labels = Labels(state)
         if labels.waiting:
             raise Refusal("LABELS_MISSING", "Finish the current hand sample first.")
-        groups = count(study, state, list(labels.saved.values()))
+        groups, table = count(study, state, list(labels.saved.values()))
         look = 2 if run.decision == "sort_more" else run.look or 1
         if look == 2 and any(g.hand_checked != g.readable for g in groups.values()):
             raise Refusal("LABELS_MISSING", "Sort every readable message before the second look.")
@@ -244,7 +243,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     reports = {"report.json": (json.dumps(data, indent=2) + "\n").encode(),
                "report.md": markdown(study, data).encode()}
     trail.record("final", reports=reports)
-    make_table(state)
+    make_table(state, table)
     public.mkdir(exist_ok=True)
     for name, content in reports.items():
         (public / name).write_bytes(content)
