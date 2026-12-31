@@ -9,14 +9,17 @@ from .study import Json, Record, Refusal, Run, State, Study, append, require_no
 from .trail import Trail
 
 
-def draw(study: Study, state: State) -> list[Record]:
+def missing_records(study: Study, state: State, saved: int) -> list[Record]:
     run = state.runs[-1]
     stage = study.stage
+    if saved == len(study.groups) * stage["layouts"] * stage["repeats"]:
+        return []
+    # The seed fixes the order. Reuse every ID already written before a kill.
     seed = (state.closed / f"seed-{run.freeze}.txt").read_text()
     games = list(product(study.groups, range(stage["layouts"]), range(stage["repeats"])))
     random.Random(f"{seed}-{run.number}").shuffle(games)
     return [Record(uuid4().hex, run.number, stage["name"], layout, group, repeat, i)
-            for i, (group, layout, repeat) in enumerate(games)]
+            for i, (group, layout, repeat) in enumerate(games[saved:], saved)]
 
 
 def completed(calls: Calls, game: Record) -> bool:
@@ -76,17 +79,18 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
         state.runs.append(Run(len(state.runs) + 1, reason, len(state.freezes)))
     calls = Calls(study, state, provider(name, study))
     calls.recover()
-    games = draw(study, state) if starting else state.records()
+    games = state.records()
+    missing = missing_records(study, state, len(games))
     known = calls.known_budget(bool(state.runs[-1].helper_failures))
-    remaining = games if starting else [g for g in games if not completed(calls, g)]
+    remaining = [g for g in games if not completed(calls, g)] + missing
     if remaining:
         first = remaining[0]
         prompt = study.functions.build(study, first.layout, first.group)
         calls.ledger.check(known | calls.budget(first.record_id, game_costs(study, prompt)))
     if starting:
-        for game in games:
-            append(state.closed / "records.jsonl", asdict(game))
         state.save()
+    for game in missing:
+        append(state.closed / "records.jsonl", asdict(game))
     trail.record("start", reason=reason)
     calls.ledger.reserve(known)
     pending = False
