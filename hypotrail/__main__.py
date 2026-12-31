@@ -1,6 +1,9 @@
 import argparse
+import fcntl
 import json
+import os
 import secrets
+from contextlib import ExitStack
 from pathlib import Path
 from typing import NoReturn
 
@@ -121,14 +124,24 @@ def main() -> int:
     mode.add_argument("--final", action="store_true")
     mode.add_argument("--release", action="store_true")
     parser.add_argument("--second", type=Path)
-    try:
-        code, message, data = execute(parser.parse_args())
-        status = 4 if code == "STOPPED" else 0
-    except Refusal as error:
-        code, message, data = error.code, str(error), {}
-        status = 3
-    print(json.dumps({"ok": status == 0, "code": code, "message": message, "data": data}))
-    return status
+    # Lock the directory itself. A competing command cannot even repair a journal.
+    with ExitStack() as stack:
+        try:
+            args = parser.parse_args()
+            args.work.mkdir(parents=True, exist_ok=True)
+            directory = os.open(args.work, os.O_RDONLY | os.O_DIRECTORY)
+            stack.callback(os.close, directory)
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Refusal("BUSY", "Another command is using this work folder.") from None
+            code, message, data = execute(args)
+            status = 4 if code == "STOPPED" else 0
+        except Refusal as error:
+            code, message, data = error.code, str(error), {}
+            status = 3
+        print(json.dumps({"ok": status == 0, "code": code, "message": message, "data": data}), flush=True)
+        return status
 
 
 if __name__ == "__main__":

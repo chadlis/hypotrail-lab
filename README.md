@@ -6,8 +6,11 @@ A second calculation must agree before the results can be published.
 
 ## Try the invented study
 
-Use Python 3.11 or later and Git. From the project root, run these commands
-in a shell. They use a temporary study copy, a scripted fake and a local
+Use Python 3.11 or later and Git on a system with `flock`, such as Linux
+or macOS. Each command locks the work folder, including during interactive
+sorting. A second command returns `BUSY` until the first exits or is killed.
+
+From the project root, run these commands in a shell. They use a temporary study copy, a scripted fake and a local
 Git repository for the trail. They need no model account.
 
 ```sh
