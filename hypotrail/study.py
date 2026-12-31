@@ -46,8 +46,13 @@ class Study:
             if not {".git", "__pycache__"}.intersection(p.parts)
             and p.is_file() and p.suffix != ".pyc"
         }
+        package = Path(__file__).parent
+        sources = {p.relative_to(package.parent).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in sorted(package.rglob("*.py")) if p.is_file()}
+        version = f"{sys.version_info.major}.{sys.version_info.minor}"
+        self.core = json.dumps({"python": version, "files": sources}, indent=2).encode()
         if expected is not None and (not expected or self.fingerprints() != expected):
-            raise Refusal(mismatch, "Study files do not match. Check and freeze them first.")
+            raise Refusal(mismatch, "Study or Hypotrail changed. Check and freeze again.")
         self.plan: Json = json.loads(self.files["plan.json"])
         self.stage: Json = self.plan["stages"][0]
         self.groups: list[str] = self.stage["groups"]
@@ -71,7 +76,10 @@ class Study:
         return float(next(c["limit"] for c in self.plan["checks"] if c["name"] == name))
 
     def fingerprints(self) -> dict[str, str]:
-        return {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()}
+        files = {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()}
+        # A trailing slash keeps this key distinct from any study file.
+        files["hypotrail/"] = hashlib.sha256(self.core).hexdigest()
+        return files
 
     def instruction(self, role: str, message: str, hidden: str = "") -> str:
         paths = self.plan["instructions"]

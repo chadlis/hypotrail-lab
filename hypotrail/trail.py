@@ -66,7 +66,9 @@ class Trail:
 
     def _payload(self, step: str, number: int) -> dict[str, bytes]:
         if step == "freeze":
-            return {f"freeze-{number}/{name}": data for name, data in self.study.files.items()}
+            files = {f"freeze-{number}/{name}": data for name, data in self.study.files.items()}
+            files[f"hypotrail-{number}.json"] = self.study.core
+            return files
         if step == "release":
             paths = [self.closed / name for name in ("table.csv", "calls.jsonl", "salt.txt")]
             return {p.name: p.read_bytes() for p in [*paths, *self.closed.glob("seed-*.txt")]}

@@ -51,7 +51,8 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
     changes: list[str] = []
     if state.freezes:
         previous = state.freezes[-1].files
-        changes = sorted(k for k in files.keys() | previous.keys() if files.get(k) != previous.get(k))
+        changes = sorted(k.rstrip("/") for k in files.keys() | previous.keys()
+                         if files.get(k) != previous.get(k))
         if "plan.json" in changes:
             old = json.loads((state.closed / "plan.json").read_text())
             changes.remove("plan.json")
