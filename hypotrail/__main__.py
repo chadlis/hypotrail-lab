@@ -169,7 +169,7 @@ class Parser(argparse.ArgumentParser):
 
 def arguments() -> argparse.Namespace:
     # Keep the folder arguments valid on either side of the command.
-    paths = argparse.ArgumentParser(add_help=False, argument_default=argparse.SUPPRESS)
+    paths = Parser(add_help=False, argument_default=argparse.SUPPRESS)
     paths.add_argument("--study", type=Path)
     paths.add_argument("--work", type=Path)
     parser = Parser(prog="python -m hypotrail", parents=[paths], allow_abbrev=False)
@@ -182,7 +182,7 @@ def arguments() -> argparse.Namespace:
     guide.add_argument("--number", type=int)
     guide.add_argument("--value")
 
-    options = argparse.ArgumentParser(add_help=False)
+    options = Parser(add_help=False)
     options.add_argument("--remote", default="")
     options.add_argument("--seen", type=str.strip, default="")
     options.add_argument("--reason", type=str.strip, default="")

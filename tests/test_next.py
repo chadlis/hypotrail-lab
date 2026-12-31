@@ -11,6 +11,7 @@ def where(t: Trial, step: str, owner: str, command: str | None,
           left: int | None = None) -> dict[str, Any]:
     reply = t.cli("next", expect="NEXT")
     data = reply["data"]
+    assert isinstance(data, dict)
     assert reply["message"]
     assert set(data) == {"step", "owner", "command", "left", "blocks", "done"}
     assert (data["step"], data["owner"], data["command"], data["left"]) == (step, owner, command, left)
