@@ -68,6 +68,9 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
     text = (t.work / "public" / "report.md").read_text()
     assert text.startswith(data["sentence"]) and text.strip().endswith(t.plan["sentences"]["date"])
     assert "The coin is under red." not in text
+    assert "Our gap ranged from 0 to 0. In the first cup study" in text
+    assert "plain had 30 wrong out of 120" in text and "note had 6 wrong out of 120" in text
+    assert "a gap of 0.2." in text
     assert data == json.loads(git(t.remote, "show", "HEAD:report.json"))
     assert not (t.work / "public" / "table.csv").exists()
     assert not (t.work / "trail" / "calls.jsonl").exists()
@@ -76,6 +79,21 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
     assert len((t.work / "public" / "table.csv").read_text().splitlines()) == 49
     for name in ("calls.jsonl", "salt.txt", "seed-1.txt", "table.csv"):
         assert (t.work / "trail" / name).read_bytes() == (t.work / "closed" / name).read_bytes()
+
+
+def test_no_earlier_study(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.plan["earlier_study"] = None
+    t.small()
+    t.start()
+    t.run()
+    t.measure()
+    t.labels("red", 4)
+    t.report("--look", "SORT_MORE")
+    t.labels("red", 6)
+    t.report("--look", "FINISHED")
+    t.report("--final")
+    assert "Our gap ranged from 0 to 0.\n\n" in (t.work / "public/report.md").read_text()
 
 
 def test_first_look_and_new_run(tmp_path: Path) -> None:
@@ -134,7 +152,8 @@ def test_changed_words_groups_and_numbers(tmp_path: Path) -> None:
     t.plan["stages"][0]["repeats"] = 3
     t.plan["hand_labels"].update(first={"alpha": 6, "beta": 5}, again=3)
     t.plan["looks"]["z"] = 1.5
-    t.plan["earlier_study"] = {"gap": 0.075}
+    t.plan["comparisons"][0].update(x="beta", y="alpha")
+    t.plan["earlier_study"] = {"name": "the box study", "alpha": [3, 20], "beta": [3, 40]}
     t.provider = "inspect:mockllm/model"
     t.start()
     t.run()
@@ -148,7 +167,7 @@ def test_changed_words_groups_and_numbers(tmp_path: Path) -> None:
     data = t.public()
     assert set(data["groups"]) == {"alpha", "beta"}
     assert data["low"] == pytest.approx(-1.5 * sqrt(74 / 38**3))
-    assert "0.075" in (t.work / "public" / "report.md").read_text()
+    assert "a gap of -0.075." in (t.work / "public" / "report.md").read_text()
 
 
 @pytest.mark.parametrize("limit", [0.5, 0.49])

@@ -140,8 +140,13 @@ def markdown(study: Study, report: Json) -> str:
         earlier = study.plan["earlier_study"]
         comparison = f"Our gap ranged from {gap[0]:.8g} to {gap[1]:.8g}."
         if earlier is not None:
-            previous = earlier.get("gap") if isinstance(earlier, dict) else earlier
-            comparison += f" The earlier study reported {previous}."
+            pair = study.plan["comparisons"][0]
+            x, y = pair["x"], pair["y"]
+            wrong_x, readable_x = earlier[x]
+            wrong_y, readable_y = earlier[y]
+            previous = wrong_x / readable_x - wrong_y / readable_y
+            comparison += (f" In {earlier['name']}, {x} had {wrong_x} wrong out of {readable_x} readable messages "
+                           f"and {y} had {wrong_y} wrong out of {readable_y}, a gap of {previous:.8g}.")
         lines.append(comparison)
         model = study.plan["models"]["sorter"]
         checked = sum(g["hand_checked"] for g in report["groups"].values())

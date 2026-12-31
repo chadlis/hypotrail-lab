@@ -38,7 +38,6 @@ FIELDS = {
     "sentences": "found not_found too_many_lost date",
     "money": "ceiling strict",
     "publication": "raw_answers",
-    "earlier_study": "gap",
 }
 
 FAILURE_ACTIONS = {
@@ -112,8 +111,17 @@ def _missing(study: Study) -> str:
         return "hiding rules"
     if not all(_text(r["value"]) for q in plan["questions"] for r in q["results"]):
         return "result values"
-    if not _number(plan["looks"]["z"]) or "earlier_study" not in plan:
-        return "looks or earlier study"
+    if not _number(plan["looks"]["z"]):
+        return "looks"
+    earlier = plan["earlier_study"]
+    if earlier is not None:
+        if not isinstance(earlier, dict) or not _text(earlier.get("name")):
+            return "earlier_study.name"
+        for group in study.groups:
+            counts = earlier.get(group)
+            if (not isinstance(counts, list) or len(counts) != 2 or not _count(counts[0])
+                    or not _count(counts[1], 1) or counts[0] > counts[1]):
+                return f"earlier_study.{group}"
     priors = plan["priors"]
     if not {"open", "sceptical"} <= priors.keys() or not all(_number(p) and p > 0 for p in priors.values()):
         return "priors"
@@ -162,6 +170,7 @@ def _unknown(study: Study) -> list[str]:
     fields = {section: set(names.split()) for section, names in FIELDS.items()}
     for key in ("stages.release", "texts.sentence", "hand_labels.first"):
         fields[key] = set(study.groups)
+    fields["earlier_study"] = {"name", *study.groups}
     fields["models"] = ROLES
     fields["if_a_helper_fails"] = set(HELPERS)
     fields["if_a_helper_fails.*"] = {q["name"] for q in study.plan["questions"]}

@@ -299,5 +299,9 @@
  "publication": {
   "raw_answers": "with the full table"
  },
- "earlier_study": null
+ "earlier_study": {
+  "name": "the first cup study",
+  "plain": [30, 120],
+  "note": [6, 120]
+ }
 }
