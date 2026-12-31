@@ -67,6 +67,7 @@ def reply(call, attempt):
     t.provider = f"fake:{provider}"
     t.run()
     t.measure("TOO_MANY_LOST")
+    assert t.cli("next", expect="NEXT")["data"]["command"] == "report --final"
     assert len([r for r in t.log("calls") if r["event"] == "sent"]) == 16
     assert all(r["role"] == "tested" and r["turn"] == 1 for r in t.log("calls"))
     assert t.log("ledger")[-1]["reserved"] == 0

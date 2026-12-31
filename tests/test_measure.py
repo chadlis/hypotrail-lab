@@ -76,13 +76,19 @@ def reply(call, attempt):
 """)
     args = ("measure", "--provider", f"fake:{sorter}")
     trial.cli(*args, expect="HELPER_FAILED")
+    first = trial.cli("next", expect="NEXT")["data"]
+    assert first["step"] == "repair" and first["owner"] == "together" and first["command"] is None
+    assert "instruction" in str(first["blocks"]) and "--new-run" in str(first["blocks"])
     before = len(trial.log("calls"))
     instruction = trial.study / trial.plan["instructions"]["sorter"]
     instruction.write_text(instruction.read_text() + "\nGive a single answer.\n")
     trial.cli("check")
     trial.cli("freeze", "--remote", str(trial.remote), "--seen", "a failed check",
               "--reason", "clarify answer format")
+    assert trial.cli("next", expect="NEXT")["data"]["step"] == "measure"
     trial.cli(*args, expect="HELPER_FAILED")
+    second = trial.cli("next", expect="NEXT")["data"]
+    assert second["step"] == "repair" and "instruction" not in str(second["blocks"])
     calls = trial.log("calls")
     sent = [r for r in calls[before:] if r["event"] == "sent"]
     assert any("Look under blue, the coin is there." in r["messages"][0]["content"] for r in sent)
@@ -103,6 +109,8 @@ def reply(call, attempt):
     args = ("measure", "--provider", f"fake:{helper}")
     trial.cli(*args, expect="PENDING")
     calls = trial.log("calls")
+    pending = trial.cli("next", expect="NEXT")["data"]
+    assert pending["step"] == "pending" and pending["command"] == "measure"
     assert calls[-1]["event"] == "unknown"
     assert trial.log("ledger")[-1]["reserved"] > 0
     trial.cli(*args, expect="PENDING")

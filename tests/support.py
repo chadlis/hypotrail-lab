@@ -49,7 +49,7 @@ class Trial:
         assert result.stdout, result.stderr
         response: dict[str, Any] = json.loads(result.stdout.splitlines()[-1])
         assert response["code"] == expect, (result.stdout, result.stderr)
-        success = expect in {"DONE", "SHOWN", "SAVED", "NOTHING_TO_SORT", "FINISHED", "SORT_MORE"}
+        success = expect in {"DONE", "NEXT", "SHOWN", "SAVED", "NOTHING_TO_SORT", "FINISHED", "SORT_MORE"}
         assert result.returncode == (0 if success else 4 if expect == "STOPPED" else 3)
         assert response["ok"] is success
         return response

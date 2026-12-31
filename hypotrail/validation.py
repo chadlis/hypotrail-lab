@@ -259,7 +259,8 @@ def _missing(study: Study) -> str:
 
 
 def _missing_settings(plan: Json) -> str:
-    if not {"already_seen", "choice_pattern"} <= plan.keys() or "text" not in plan["prediction"]:
+    if (not {"already_seen", "choice_pattern"} <= plan.keys()
+            or not isinstance(plan.get("prediction"), dict) or "text" not in plan["prediction"]):
         return "prediction or study details"
     if "checked_against_authors_data" not in plan["texts"]:
         return "text check"

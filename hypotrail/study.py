@@ -22,7 +22,7 @@ class Refusal(Exception):
 
 def require_no(problems: list[tuple[str, str]]) -> None:
     if problems:
-        raise Refusal(problems[0][0], " ".join(f"{code} {why}" for code, why in problems))
+        raise Refusal(problems[0][0], "\n".join(f"{code} {why}" for code, why in problems))
 
 
 def _check_imports(source: bytes) -> None:
@@ -143,6 +143,7 @@ class Run:
     decision: str = ""
     look: int = 0
     final: bool = False
+    released: bool = False
     published_result: str = ""
     history: list[Json] = field(default_factory=list)
     first_helper_test_failed: bool = False
@@ -154,8 +155,12 @@ class Run:
         return self.helper_revision or self.freeze
 
     @property
+    def helper_retry_left(self) -> bool:
+        return len(self.helper_failures) < 2
+
+    @property
     def helpers_available(self) -> bool:
-        return len(self.helper_failures) < 2 and self.revision not in self.helper_failures
+        return self.helper_retry_left and self.revision not in self.helper_failures
 
     @property
     def ready_for_final(self) -> bool:
