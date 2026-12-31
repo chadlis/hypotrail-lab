@@ -6,6 +6,10 @@ from pathlib import Path
 from typing import Any
 
 
+def git(repo: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+
 class Trial:
     def __init__(self, base: Path) -> None:
         self.study = base / "study"

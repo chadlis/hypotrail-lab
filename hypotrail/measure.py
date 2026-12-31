@@ -7,7 +7,6 @@ from itertools import groupby
 from .calls import Calls, messages, provider
 from .cost import Case, helper_cases, helpers
 from .labels import sample
-from .run import known_budget, records
 from .study import Json, Record, Refusal, Result, Sorting, State, Study, append
 from .trail import Trail
 
@@ -98,7 +97,7 @@ def known_correct(calls: Calls, case: Case) -> bool:
     ask = helper(calls, record)
     if case.role in ("chain", "namer"):
         sorting: Sorting = study.functions.measure(study, example["message"], ask, case.role == "namer")
-        calls.ledger.release(record + ":")
+        calls.ledger.release(record)
         if case.role == "chain":
             return not sorting.failed and sorting.value == example["answer"]
         return (not sorting.failed and example["keep"] in sorting.shown
@@ -119,40 +118,53 @@ def check_helpers(calls: Calls, second: bool) -> None:
             raise Refusal("HELPER_FAILED", "A helper failed its known cases.")
 
 
+def check_losses(study: Study, state: State, games: list[Record],
+                 results: dict[str, Result]) -> list[list[str]]:
+    readable = []
+    for group in study.groups:
+        members = [g.record_id for g in games if g.group == group]
+        ok = [key for key in members if results[key].status == "ok"]
+        if (len(members) - len(ok)) / len(members) > study.limit("lost games"):
+            for result in results.values():
+                append(state.closed / "results.jsonl", asdict(result))
+            raise Refusal("TOO_MANY_LOST", "The loss limit was exceeded.")
+        readable.append(ok)
+    return readable
+
+
+def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
+    study = calls.study
+    for record, result in results.items():
+        if result.status == "ok":
+            message = calls.last[calls.key(record, "tested", 2)]["text"]
+            calls.ledger.reserve(calls.budget(record, helpers(study, message)))
+            sorting: Sorting = study.functions.measure(study, message, helper(calls, record))
+            result.shown = sorting.shown
+            result.blind = sorting.blind
+            result.marks_hidden = study.plan["hiding"]["mark"] in sorting.shown
+            result.model_value = sorting.value
+            result.model_failed = sorting.failed
+            calls.ledger.release(record)
+
+
 def measure(study: Study, state: State, trail: Trail, name: str) -> tuple[str, str, Json]:
     if not state.runs or not state.runs[-1].finished:
         raise Refusal("RUN_NOT_FINISHED", "Finish the run first.")
     run = state.runs[-1]
+    trail.preflight("measure")
     calls = Calls(study, state, provider(name, study))
     calls.recover()
-    games = records(state)
+    games = state.records()
     try:
         results = audit(calls, games)
-        readable = []
-        for group in study.groups:
-            members = [g.record_id for g in games if g.group == group]
-            ok = [key for key in members if results[key].status == "ok"]
-            if (len(members) - len(ok)) / len(members) > study.limit("lost games"):
-                for result in results.values():
-                    append(state.closed / "results.jsonl", asdict(result))
-                raise Refusal("TOO_MANY_LOST", "The loss limit was exceeded.")
-            readable.append(ok)
+        readable = check_losses(study, state, games, results)
         if len(run.helper_failures) >= 2 or calls.revision in run.helper_failures:
             raise Refusal("HELPER_FAILED", "Helper checks did not pass.")
         second = bool(run.helper_failures)
-        calls.ledger.reserve(known_budget(calls, second))
+        calls.ledger.reserve(calls.known_budget(second))
         check_helpers(calls, second)
-        for record, result in results.items():
-            if result.status == "ok":
-                message = calls.last[calls.key(record, "tested", 2)]["text"]
-                calls.ledger.reserve(calls.budget(record, helpers(study, message)))
-                sorting: Sorting = study.functions.measure(study, message, helper(calls, record))
-                result.shown = sorting.shown
-                result.blind = sorting.blind
-                result.marks_hidden = study.plan["hiding"]["mark"] in sorting.shown
-                result.model_value = sorting.value
-                result.model_failed = sorting.failed
-                calls.ledger.release(record + ":")
+        sort_messages(calls, results)
+        for result in results.values():
             append(state.closed / "results.jsonl", asdict(result))
         if any(sum(results[r].model_failed for r in group) / len(group) > study.limit("sorter fails")
                for group in readable):

@@ -3,40 +3,28 @@
 import json
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol
 
-from .cost import TRIES, Ledger, maximum, price
+from .cost import TRIES, Ledger, helper_cases, known_costs, maximum, price
 from .study import Json, Refusal, State, Study, append, load_python, now, rows
 
 
-class Provider(Protocol):
-    def reply(self, call: Json, attempt: int) -> Json: ...
-    def lookup(self, call: Json, attempt: int) -> Json | None: ...
-
-
-class Fake:
-    def __init__(self, path: Path) -> None:
-        self.module = load_python(path, path.read_bytes())
-
-    def reply(self, call: Json, attempt: int) -> Json:
-        result: Json = self.module.reply(call, attempt)
-        return result
-
-    def lookup(self, call: Json, attempt: int) -> Json | None:
-        if not hasattr(self.module, "lookup"):
-            return None
-        result: Json | None = self.module.lookup(call, attempt)
-        return result
+@dataclass(frozen=True)
+class Provider:
+    reply: Callable[[Json, int], Json]
+    lookup: Callable[[Json, int], Json | None] | None = None
 
 
 def provider(name: str, study: Study) -> Provider:
     if name.startswith("fake:") and name.endswith(".py") and Path(name[5:]).is_file():
-        return Fake(Path(name[5:]))
+        path = Path(name[5:])
+        module = load_python(path, path.read_bytes())
+        return Provider(module.reply, getattr(module, "lookup", None))
     if name == "inspect:mockllm/model":
         from .inspect_mock import InspectMock
-        return InspectMock(study)
+        return Provider(InspectMock(study).reply)
     raise Refusal("NO_REAL_PROVIDER", "Use a fake Python file or Inspect mockllm.")
 
 
@@ -52,7 +40,7 @@ class Calls:
         self.study = study
         self.transport = transport
         self.run = state.runs[-1].number
-        self.revision = len(state.freezes)
+        self.revision = state.runs[-1].helper_revision or state.runs[-1].freeze
         self.path = state.closed / "calls.jsonl"
         self.ledger = Ledger(state.closed / "ledger.jsonl", Decimal(str(study.plan["money"]["ceiling"])))
         self.events = rows(self.path)
@@ -96,7 +84,8 @@ class Calls:
             call = {k: sent[k] for k in ("call_id", "record_id", "role", "turn", "messages",
                                           "model", "company", "settings")}
             try:
-                reply = self.transport.lookup(deepcopy(call), row["attempt"])
+                lookup = self.transport.lookup
+                reply = lookup(deepcopy(call), row["attempt"]) if lookup else None
             except Exception:
                 reply = None
             if reply is None or reply["status"] == "unknown":
@@ -111,11 +100,21 @@ class Calls:
         return f"{record}:{role}:{turn}{suffix}"
 
     def budget(self, record: str, costs: dict[tuple[str, int], Decimal]) -> dict[str, Decimal]:
+        # A completed chain will replay its answers, including the decision to skip a repair.
+        if self.key(record, "sorter", 1) in self.sent:
+            return {}
         amounts = {}
         for (role, turn), cost in costs.items():
             key = self.key(record, role, turn)
             if key not in self.sent and not self.ledger.held.get(key):
                 amounts[key] = cost * TRIES
+        return amounts
+
+    def known_budget(self, second: bool) -> dict[str, Decimal]:
+        amounts = {}
+        for case in helper_cases(self.study, second):
+            record = f"{case.name}-{self.run}"
+            amounts.update(self.budget(record, known_costs(self.study, case)))
         return amounts
 
     def ask(self, record: str, role: str, turn: int, conversation: list[Json],

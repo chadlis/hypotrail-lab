@@ -32,7 +32,7 @@ def reply(call, attempt):
     if role == "namer":
         if turn == 2:
             text = call["messages"][0]["content"]
-            assert ("[...]".strip() in text) == (problem == "trace")
+            assert ("[...]" in text) == (problem == "trace")
         names = ["Ra", "in", "sunny", "4", "not", "cup", "red", "wind"] if turn == 1 else ["Snow"]
         return dict(status="ok", text=json.dumps(dict(words=names)))
     if role == "checker":

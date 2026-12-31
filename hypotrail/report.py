@@ -10,15 +10,14 @@ from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 
-from .labels import Labels, current_results
-from .run import records
+from .labels import Labels
 from .study import Counts, Decision, Json, Refusal, State, Study, rows
 from .trail import Trail
 
 
 def count(study: Study, state: State, labels: list[Json]) -> dict[str, Counts]:
-    games = records(state)
-    results = current_results(state)
+    games = state.records()
+    results = state.results()
     cuts = {r["record_id"] for r in rows(state.closed / "calls.jsonl")
             if r["role"] == "tested" and r.get("cut")}
     hints = {r["value"]: r["hint_of"] for r in study.results if "hint_of" in r}
@@ -103,10 +102,22 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
 
 def markdown(study: Study, report: Json) -> str:
     lines = [report["sentence"]]
-    for group, totals in report["groups"].items():
-        fields = [f"{value} {key.replace('_', ' ')}" for key, value in totals.items() if key != "lost_reasons"]
-        fields.extend(f"{n} {reason.replace('_', ' ')}" for reason, n in totals["lost_reasons"].items())
-        lines.append(f"**{group}** — " + ", ".join(fields) + ".")
+    for name, g in report["groups"].items():
+        reasons = g["lost_reasons"]
+        text = (f"**{name}** — Of {g['planned']} games, {g['readable']} were readable and "
+                f"{g['lost']} were lost ({reasons.get('no_answer', 0)} without an answer, "
+                f"{reasons.get('no_choice', 0)} without a choice, "
+                f"{reasons.get('empty_message', 0)} with an empty message). "
+                f"Answers were cut in {g['cut']} games.")
+        if report["look"]:
+            text += (f" The sorter marked {g['model_wrong']} wrong, found {g['model_hints']} "
+                     f"hints of a different choice and failed {g['model_failed']} times. "
+                     f"Sorting was not blind for {g['not_blind']} messages. "
+                     f"{g['with_mark']} contained a hiding mark. "
+                     f"The author checked {g['hand_checked']} messages and marked {g['hand_wrong']} wrong. "
+                     f"In the first sample the sorter added {g['added']} errors and missed {g['missed']}. "
+                     f"The author marked {g['doubts']} doubts and changed {g['again_changed']} repeat labels.")
+        lines.append(text)
     if report["look"]:
         gap = report["gap_range"]
         lines.append(f"At look {report['look']} the {report['status']} interval was "
@@ -126,19 +137,26 @@ def markdown(study: Study, report: Json) -> str:
         lines.append(f"{model['model']} sorted the messages with {settings}. "
                      f"The author checked {checked} messages by hand.")
     else:
-        lines.append("There was no sorting or interval because the loss check failed.")
+        lines.append(f"The {report['status']} comparison stopped before sorting. "
+                     "There is no interval or probability estimate.")
     prediction = study.plan["prediction"]["text"]
     lines.append("No prediction was given." if prediction == "none given" else f"The prediction was {prediction}")
     for freeze in report["freezes"]:
         changes = ", ".join(freeze["changes"]) or "no changes"
         reason = freeze["reason"] or "initial plan"
-        lines.append(f"Freeze {freeze['number']} had {changes} ({reason}). Already seen — {freeze['seen']}.")
+        lines.append(f"Freeze {freeze['number']} — {changes} ({reason}). Already seen — {freeze['seen']}")
     for run in report["runs"]:
         status = "counts" if run["counts"] else "does not count"
         lines.append(f"Run {run['number']} {status} ({run['reason'] or 'initial run'}).")
     lines.append("Choice, transport and copy checks passed. " +
                  ("Loss, helper and independent calculation checks passed." if report["look"]
                   else "The loss check failed. Helper checks were skipped."))
+    if report["look"]:
+        sample = sum(study.plan["hand_labels"]["first"].values())
+        if report["disagreements"] / sample > study.limit("disagreement"):
+            lines.append("Disagreement exceeded the limit at the first look.")
+        else:
+            lines.append("Disagreement stayed within the limit at the first look.")
     lines.append(study.plan["sentences"]["date"])
     return "\n\n".join(lines) + "\n"
 

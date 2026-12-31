@@ -57,13 +57,12 @@ def helpers(study: Study, message: str | None = None) -> dict[tuple[str, int], D
         return maximum(study, role, prompt, unknown + int(original and message is None))
 
     check = estimate("checker", True, 1)
-    return {
-        ("namer", 1): estimate("namer", True, 0),
-        ("checker", 1): check,
-        ("namer", 2): max(estimate("namer", True, 0), estimate("namer", False, 1)),
-        ("checker", 2): check,
-        ("sorter", 1): estimate("sorter", False, 1),
-    }
+    name = estimate("namer", True, 0)
+    costs = {("namer", 1): name, ("checker", 1): check, ("sorter", 1): estimate("sorter", False, 1)}
+    for turn in range(2, study.plan["hiding"]["repairs"] + 2):
+        costs["namer", turn] = max(name, estimate("namer", False, 1))
+        costs["checker", turn] = check
+    return costs
 
 
 def known_costs(study: Study, case: Case) -> dict[tuple[str, int], Decimal]:
@@ -85,13 +84,14 @@ def game_costs(study: Study, prompt: str) -> dict[tuple[str, int], Decimal]:
 
 def estimate(study: Study, second: bool) -> Json:
     models = study.plan["models"].values()
-    complete = all(m["price_in"] is not None and m["price_out"] is not None
-                   and m["settings"]["max_tokens"] is not None for m in models)
+    complete = all(m.get("price_in") is not None and m.get("price_out") is not None
+                   and m.get("settings", {}).get("max_tokens") is not None for m in models)
     repeats = study.stage["repeats"]
     layouts = study.stage["layouts"]
     cases = list(helper_cases(study, second))
-    calls = len(study.groups) * layouts * repeats * 7
-    calls += sum(5 if case.role == "chain" else 1 for case in cases)
+    chain = 3 + 2 * study.plan["hiding"]["repairs"]
+    calls = len(study.groups) * layouts * repeats * (2 + chain)
+    calls += sum(chain if case.role == "chain" else 1 for case in cases)
     total = Decimal()
     if complete:
         for case in cases:
@@ -111,6 +111,7 @@ class Ledger:
         self.reserved = Decimal()
         self.seq = 0
         self.held: dict[str, Decimal] = {}
+        self.accounts: dict[str, set[str]] = {}
         for row in rows(path):
             self._apply(row["call_id"], row["event"], Decimal(str(row["amount"])))
 
@@ -118,6 +119,8 @@ class Ledger:
         self.seq += 1
         if event == "spend":
             self.spent += amount
+        elif event == "reserve":
+            self.accounts.setdefault(key.partition(":")[0], set()).add(key)
         change = amount if event == "reserve" else -amount
         self.reserved += change
         self.held[key] = self.held.get(key, Decimal()) + change
@@ -145,7 +148,6 @@ class Ledger:
         if extra > 0:
             self._write(key, "free", extra)
 
-    def release(self, prefix: str = "") -> None:
-        for key in self.held:
-            if key.startswith(prefix):
-                self.reduce(key)
+    def release(self, record: str | None = None) -> None:
+        for key in self.held if record is None else self.accounts.get(record, set()):
+            self.reduce(key)

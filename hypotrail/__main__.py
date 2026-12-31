@@ -15,7 +15,7 @@ from .validation import open_fields, validate
 
 def check(study: Study, state: State, trail: Trail) -> tuple[str, str, Json]:
     require_no(validate(study))
-    data = estimate(study, False)
+    data = estimate(study, bool(state.runs and state.runs[-1].helper_failures))
     trail.record("check")
     state.checked = study.fingerprints()
     state.save()
@@ -54,7 +54,15 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
         run.exploratory |= bool(set(changes) - {"choice_pattern"})
         if "choice_pattern" in changes:
             run.finished = False
-        run.measured = False
+        # A new seed alone must not grant a retry on the helper cases.
+        instructions = {"instructions", *study.plan["instructions"].values()}
+        if instructions.intersection(changes):
+            run.helper_revision = number
+        if changes:
+            run.measured = run.final = False
+            run.decision, run.look = "", 0
+            if run.failure == "TOO_MANY_LOST":
+                run.failure = ""
     state.save()
     return "DONE", "Study frozen.", {"freeze": f"freeze-{number}"}
 

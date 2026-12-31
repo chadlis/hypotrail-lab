@@ -1,4 +1,3 @@
-
 import signal
 import subprocess
 from decimal import Decimal
@@ -134,3 +133,18 @@ def test_inspect_mock_turns(tmp_path: Path) -> None:
     assert len(answers) == 96
     assert len({r["answer_id"] for r in answers}) == 96
     assert all(r["cost"] > 0 and r["model"] == "invented/tested" for r in answers)
+
+
+def test_resume_skips_exhausted_games(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.start()
+    broken = tmp_path / "offline.py"
+    broken.write_text("def reply(call, attempt): return {'status': 'error'}\n")
+    t.provider = f"fake:{broken}"
+    t.run("--stop-after", "1", expect="STOPPED")
+    lost = t.log("records")[0]["record_id"]
+    budget = t.log("ledger")
+    t.provider = "fake:tests/fake.py"
+    t.run("--stop-after", "1", expect="STOPPED")
+    assert len(t.log("calls")) == 10
+    assert all(r["record_id"] != lost for r in t.log("ledger")[len(budget):])

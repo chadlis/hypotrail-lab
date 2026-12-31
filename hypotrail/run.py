@@ -1,17 +1,12 @@
 import random
 from dataclasses import asdict
-from decimal import Decimal
 from itertools import product
 from uuid import uuid4
 
 from .calls import Calls, messages, provider
-from .cost import game_costs, helper_cases, helpers, known_costs
-from .study import Json, Record, Refusal, Run, State, Study, append, require_no, rows
+from .cost import TRIES, game_costs, helpers
+from .study import Json, Record, Refusal, Run, State, Study, append, require_no
 from .trail import Trail
-
-
-def records(state: State) -> list[Record]:
-    return [Record(**r) for r in rows(state.closed / "records.jsonl") if r["run"] == state.runs[-1].number]
 
 
 def draw(study: Study, state: State) -> list[Record]:
@@ -24,12 +19,23 @@ def draw(study: Study, state: State) -> list[Record]:
             for i, (group, layout, repeat) in enumerate(games)]
 
 
-def known_budget(calls: Calls, second: bool) -> dict[str, Decimal]:
-    amounts = {}
-    for case in helper_cases(calls.study, second):
-        record = f"{case.name}-{calls.run}"
-        amounts.update(calls.budget(record, known_costs(calls.study, case)))
-    return amounts
+def completed(calls: Calls, game: Record) -> bool:
+    record = game.record_id
+    first = calls.last.get(calls.key(record, "tested", 1))
+    second = calls.last.get(calls.key(record, "tested", 2))
+    if first is None:
+        return False
+    if first["event"] == "answered" and calls.study.functions.play(calls.study, first["text"]) is not None:
+        if second is None:
+            return False
+        if second["event"] == "answered" and second["text"].strip():
+            calls.ledger.reduce(second["call_id"])
+            return True
+    last = second or first
+    if last["event"] != "answered" and last["attempt"] < TRIES:
+        return False
+    calls.ledger.release(record)
+    return True
 
 
 def play(calls: Calls, game: Record) -> None:
@@ -43,9 +49,9 @@ def play(calls: Calls, game: Record) -> None:
         answer = calls.ask(record, "tested", 2, messages(prompt, first["text"], step))
         if answer and answer["text"].strip():
             for (role, turn), bound in helpers(study, answer["text"]).items():
-                calls.ledger.reduce(calls.key(record, role, turn), 3 * bound)
+                calls.ledger.reduce(calls.key(record, role, turn), TRIES * bound)
             return
-    calls.ledger.release(record + ":")
+    calls.ledger.release(record)
 
 
 def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
@@ -70,11 +76,13 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
         state.runs.append(Run(len(state.runs) + 1, reason, len(state.freezes)))
     calls = Calls(study, state, provider(name, study))
     calls.recover()
-    games = draw(study, state) if starting else records(state)
-    known = known_budget(calls, False)
-    first = games[0]
-    prompt = study.functions.build(study, first.layout, first.group)
-    calls.ledger.check(known | calls.budget(first.record_id, game_costs(study, prompt)))
+    games = draw(study, state) if starting else state.records()
+    known = calls.known_budget(bool(state.runs[-1].helper_failures))
+    remaining = games if starting else [g for g in games if not completed(calls, g)]
+    if remaining:
+        first = remaining[0]
+        prompt = study.functions.build(study, first.layout, first.group)
+        calls.ledger.check(known | calls.budget(first.record_id, game_costs(study, prompt)))
     if starting:
         for game in games:
             append(state.closed / "records.jsonl", asdict(game))
@@ -82,19 +90,7 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
     trail.record("start", reason=reason)
     calls.ledger.reserve(known)
     pending = False
-    played = 0
-    for game in games:
-        record = game.record_id
-        one = calls.last.get(calls.key(record, "tested", 1))
-        two = calls.last.get(calls.key(record, "tested", 2))
-        if (two and two["event"] == "answered") or (
-            one and one["event"] == "answered" and study.functions.play(study, one["text"]) is None
-        ):
-            if two and two["text"].strip():
-                calls.ledger.reduce(calls.key(record, "tested", 2))
-            else:
-                calls.ledger.release(record + ":")
-            continue
+    for played, game in enumerate(remaining):
         if stop_after is not None and played >= stop_after:
             trail.record("stop")
             return "STOPPED", "Stopped between games.", {}
@@ -104,7 +100,6 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
             if error.code != "PENDING":
                 raise
             pending = True
-        played += 1
     if pending:
         raise Refusal("PENDING", "Some requests need a lookup before the run can end.")
     state.runs[-1].finished = True

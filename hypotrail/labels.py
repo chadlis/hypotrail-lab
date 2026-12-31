@@ -5,7 +5,6 @@ import random
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from .run import records
 from .study import Json, Refusal, Result, State, Study, append, now, rows
 from .trail import Trail
 
@@ -26,7 +25,7 @@ def sample(study: Study, state: State, results: dict[str, Result]) -> None:
     rng = random.Random(f"labels-{seed}-{run.number}")
     first, rest = [], []
     plan = study.plan["hand_labels"]
-    games = records(state)
+    games = state.records()
     for group in study.groups:
         ids = [g.record_id for g in games if g.group == group and results[g.record_id].status == "ok"]
         rng.shuffle(ids)
@@ -40,11 +39,6 @@ def sample(study: Study, state: State, results: dict[str, Result]) -> None:
     items = [asdict(Item(next(numbers), key, phase))
              for phase, keys in (("first", first), ("rest", rest), ("again", again)) for key in keys]
     path.write_text(json.dumps(items))
-
-
-def current_results(state: State) -> dict[str, Result]:
-    return {r["record_id"]: Result(**r) for r in rows(state.closed / "results.jsonl")
-            if r["run"] == state.runs[-1].number}
 
 
 class Labels:
@@ -100,7 +94,7 @@ class Labels:
 def label(study: Study, state: State, trail: Trail, show: bool, number: int | None,
           value: str | None, doubt: bool) -> tuple[str, str, Json]:
     labels = Labels(state)
-    results = current_results(state)
+    results = state.results()
     values = [r["value"] for r in study.results]
     while labels.waiting:
         if show:

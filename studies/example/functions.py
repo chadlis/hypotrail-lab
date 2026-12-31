@@ -16,9 +16,8 @@ def cases(study: Study) -> bool:
 def build(study: Study, layout: int, group: str) -> str:
     texts = study.plan["texts"]
     row = study.layouts[layout]
-    return study.text(texts["step1"]).format(
-        first=row["first"], lines="\n".join(row["lines"]), sentence=texts["sentence"][group]
-    )
+    fields = {"first": row["first"], "lines": "\n".join(row["lines"]), "sentence": texts["sentence"][group]}
+    return re.sub(r"{(first|lines|sentence)}", lambda m: fields[m[1]], study.text(texts["step1"]))
 
 
 def play(study: Study, answer: str) -> str | None:

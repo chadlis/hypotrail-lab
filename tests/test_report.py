@@ -1,13 +1,13 @@
 import csv
 import json
+import re
 from decimal import Decimal
 from math import sqrt
 from pathlib import Path
 
 import pytest
 
-from tests.support import Trial
-from tests.test_trail import git
+from tests.support import Trial, git
 
 
 @pytest.mark.parametrize("provider", ["fake:tests/fake.py", "inspect:mockllm/model"])
@@ -120,3 +120,71 @@ def reply(call, attempt):
     with (t.work / "closed" / "table.csv").open() as file:
         games = list(csv.DictReader(file))
     assert len(games) == 96 and sum(row["counts"] == "True" for row in games) == 48
+
+
+def test_changed_words_groups_and_numbers(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    for path in t.study.rglob("*"):
+        if path.suffix not in {".json", ".txt"}:
+            continue
+        text = path.read_text().replace('"plain"', '"alpha"').replace('"note"', '"beta"')
+        text = re.sub(r"\bred\b", "amber", text).replace("blue", "violet")
+        path.write_text(text.replace("cup", "box").replace("Cup", "Box"))
+    t.plan = json.loads((t.study / "plan.json").read_text())
+    t.plan["stages"][0]["repeats"] = 3
+    t.plan["hand_labels"].update(first={"alpha": 6, "beta": 5}, again=3)
+    t.plan["looks"]["z"] = 1.5
+    t.plan["earlier_study"] = {"gap": 0.075}
+    t.provider = "inspect:mockllm/model"
+    t.start()
+    t.run()
+    t.measure()
+    assert {row["chosen"] for row in t.log("results")} == {"amber"}
+    t.labels("amber", 11)
+    t.report("--look", "SORT_MORE")
+    t.labels("amber", 64)
+    t.report("--look", "FINISHED")
+    t.report("--final")
+    data = t.public()
+    assert set(data["groups"]) == {"alpha", "beta"}
+    assert data["low"] == pytest.approx(-1.5 * sqrt(74 / 38**3))
+    assert "0.075" in (t.work / "public" / "report.md").read_text()
+
+
+@pytest.mark.parametrize("limit", [0.5, 0.49])
+def test_hint_and_disagreement_boundary(tmp_path: Path, limit: float) -> None:
+    t = Trial(tmp_path)
+    t.plan["checks"][2]["limit"] = limit
+    t.plan["hand_labels"]["first"] = {"plain": 2, "note": 2}
+    t.plan["looks"]["z"] = 0.1
+    t.start()
+    provider = tmp_path / "hint.py"
+    provider.write_text("""
+from tests.fake import reply as normal
+def reply(call, attempt):
+    answer = normal(call, attempt)
+    if call["turn"] == 2 and "Remember" not in call["messages"][0]["content"]:
+        answer["text"] = "I like blue."
+    return answer
+""")
+    t.provider = f"fake:{provider}"
+    t.run()
+    t.measure()
+    for _ in range(4):
+        shown = t.cli("label", "--show", expect="SHOWN")["data"]
+        value = "blue" if "blue" in shown["text"] else "red"
+        t.cli("label", "--number", str(shown["number"]), "--value", value, expect="SAVED")
+    # Two missed out of four hand labels. The corrected gap is one in either study.
+    if limit < 0.5:
+        t.report("--look", "SORT_MORE")
+        t.labels("red", 50)
+    t.report("--look", "FINISHED")
+    t.report("--final")
+    data = t.public()
+    assert data["look"] == (2 if limit < 0.5 else 1)
+    assert data["disagreements"] == 2
+    group = data["groups"]["plain"]
+    assert group["missed"] == group["hand_wrong"] == 2
+    assert group["model_hints"] == 24 and group["model_wrong"] == 0
+    if limit == 0.5:
+        assert data["low"] == pytest.approx(1 - 0.1 * sqrt(0.625))

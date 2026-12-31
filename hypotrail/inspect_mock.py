@@ -62,6 +62,3 @@ class InspectMock:
         return {"status": "ok", "text": answer.completion, "model": answer.model,
                 "answer_id": answer.message.id or call["call_id"], "reasoning": call["call_id"],
                 "tokens_in": size, "tokens_out": len(answer.completion)}
-
-    def lookup(self, call: Json, attempt: int) -> Json | None:
-        return None

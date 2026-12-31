@@ -1,14 +1,9 @@
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from tests.support import Trial
-
-
-def git(repo: Path, *args: str) -> str:
-    return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+from tests.support import Trial, git
 
 
 def test_freeze_preserves_history(tmp_path: Path) -> None:

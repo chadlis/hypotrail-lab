@@ -37,10 +37,11 @@ def _unsupported(study: Study) -> bool:
     return (
         any(section.get(key) for section in sections for key in features)
         or len(plan["stages"]) != 1
-        or not plan["money"].get("strict")
+        or plan["money"].get("strict") is not True
         or plan.get("method") != "none"
         or bool(models.keys() - ROLES)
         or any(not isinstance(m, dict) or isinstance(m.get("model"), list) for m in models.values())
+        or any(m.get("settings", {}).get("batch") or m.get("batch") for m in models.values())
         or plan["hand_labels"].get("people", 1) != 1
     )
 
@@ -55,13 +56,14 @@ def _texts_differ(study: Study) -> bool:
         for group in study.groups[1:]:
             text = study.functions.build(study, layout, group)
             sentence = sentences[group]
-            if sentence not in text or text.replace(sentence, "", 1) != base:
+            if not any(text[:m.start()] + text[m.end():] == base
+                       for m in re.finditer(re.escape(sentence), text)):
                 return True
     return False
 
 
 def _complete_limits(study: Study) -> bool:
-    checks = {row["name"]: row for row in study.plan["checks"]}
+    checks = {row.get("name"): row for row in study.plan["checks"]}
     if not {"lost games", "sorter fails", "disagreement", "copies", "known cases"} <= checks.keys():
         return False
     for name, row in checks.items():
@@ -69,13 +71,13 @@ def _complete_limits(study: Study) -> bool:
             return False
         if set(row.get("groups") or []) != set(study.groups) or row.get("limit") is None:
             return False
-        if name != "known cases" and not 0 <= row["limit"] <= 1:
+        if name != "known cases" and (not isinstance(row["limit"], (int, float)) or not 0 <= row["limit"] <= 1):
             return False
     games = study.stage["layouts"] * study.stage["repeats"]
     # Exactly the allowed number of losses still permits hand sorting.
     readable = games - int(games * Decimal(str(checks["lost games"]["limit"])))
     sample = study.plan["hand_labels"]["first"]
-    return all(0 < sample.get(group, 0) <= readable for group in study.groups)
+    return all(0 < (sample.get(group) or 0) <= readable for group in study.groups)
 
 
 def _forbidden(comparison: Json, study: Study) -> bool:

@@ -97,6 +97,7 @@ class Run:
     look: int = 0
     final: bool = False
     helper_failures: list[int] = field(default_factory=list)
+    helper_revision: int = 0
 
 
 @dataclass
@@ -116,6 +117,13 @@ class State:
         raw["freezes"] = [Freeze(**f) for f in raw["freezes"]]
         raw["runs"] = [Run(**r) for r in raw["runs"]]
         return cls(closed, **raw)
+
+    def records(self) -> list["Record"]:
+        return [Record(**r) for r in rows(self.closed / "records.jsonl") if r["run"] == self.runs[-1].number]
+
+    def results(self) -> dict[str, "Result"]:
+        return {r["record_id"]: Result(**r) for r in rows(self.closed / "results.jsonl")
+                if r["run"] == self.runs[-1].number}
 
     def save(self) -> None:
         self.closed.mkdir(parents=True, mode=0o700, exist_ok=True)

@@ -159,3 +159,20 @@ def reply(call, attempt):
     trial.cli("measure", "--provider", f"fake:{helper}", expect="HELPER_FAILED")
     helpers = [row for row in trial.log("calls") if row["role"] != "tested"]
     assert helpers and all(row["record_id"].startswith("known-") for row in helpers)
+
+
+def test_corrected_helpers_still_need_money(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.start()
+    t.run()
+    helper = tmp_path / "bad.py"
+    helper.write_text("def reply(call, attempt): return {'status': 'error'}\n")
+    t.cli("measure", "--provider", f"fake:{helper}", expect="HELPER_FAILED")
+    before = t.log("calls")
+    t.plan["money"]["ceiling"] = t.log("ledger")[-1]["spent"]
+    instruction = t.study / "texts/sorter.txt"
+    instruction.write_text(instruction.read_text() + "\nGive only JSON.")
+    t.revise("correct instructions and budget")
+    t.measure("MONEY")
+    assert t.log("calls") == before
+    assert t.log("ledger")[-1]["reserved"] == 0
