@@ -38,7 +38,6 @@ def _unsupported(study: Study) -> bool:
         any(section.get(key) for section in sections for key in features)
         or len(plan["stages"]) != 1
         or plan["money"].get("strict") is not True
-        or plan.get("method") != "none"
         or bool(models.keys() - ROLES)
         or any(not isinstance(m, dict) or isinstance(m.get("model"), list) for m in models.values())
         or any(m.get("settings", {}).get("batch") or m.get("batch") for m in models.values())

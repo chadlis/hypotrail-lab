@@ -122,3 +122,10 @@ def test_file_identity_checked_before_loading_code(tmp_path: Path) -> None:
     trial.freeze(expect="NOT_CHECKED")
     for command in ("run", "measure", "label", "report"):
         trial.cli(command, expect="FILE_CHANGED")
+
+
+def test_method_is_free_text(tmp_path: Path) -> None:
+    trial = Trial(tmp_path)
+    trial.plan["method"] = "7"
+    trial.save()
+    trial.cli("check")
