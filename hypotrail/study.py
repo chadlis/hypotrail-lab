@@ -54,7 +54,8 @@ def load_python(path: Path, source: bytes) -> ModuleType:
 
 
 def normalize(text: str) -> str:
-    return " ".join(text.casefold().split())
+    words = " ".join(text.casefold().split())
+    return "never." if words == "never ." else words
 
 
 def now() -> str:

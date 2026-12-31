@@ -49,7 +49,7 @@ def test_raw_answers_stay_closed(tmp_path: Path, extra: str) -> None:
     assert len(rows) == 8 and "shown" not in rows[0]
 
 
-@pytest.mark.parametrize("condition", ["Never", "Never."])
+@pytest.mark.parametrize("condition", ["Never", "Never.", "never ."])
 def test_one_group_can_block_release(tmp_path: Path, condition: str) -> None:
     t = Trial(tmp_path)
     t.plan["stages"][0]["release"]["note"] = condition
