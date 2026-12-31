@@ -76,6 +76,11 @@ class Calls:
         return row
 
     def recover(self) -> None:
+        # Each answered event is written immediately before its matching spend.
+        answers = [row for row in self.events if row["event"] == "answered"]
+        for answer in answers[self.ledger.payments:]:
+            self.ledger.spend(answer["call_id"], Decimal(str(answer["cost"])))
+
         pending = False
         for key, row in self.last.items():
             if row["event"] not in ("sent", "unknown"):

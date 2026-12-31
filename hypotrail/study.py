@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import sys
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -116,6 +117,8 @@ class State:
         path = closed / "state.json"
         if not path.exists():
             return cls(closed)
+        for journal in closed.glob("*.jsonl"):
+            repair_tail(journal)
         raw = json.loads(path.read_text())
         raw["freezes"] = [Freeze(**f) for f in raw["freezes"]]
         raw["runs"] = [Run(**r) for r in raw["runs"]]
@@ -136,6 +139,25 @@ class State:
         temp = self.closed / "state.tmp"
         temp.write_text(json.dumps(raw))
         temp.replace(self.closed / "state.json")
+
+
+def repair_tail(path: Path) -> None:
+    """Discard only an interrupted write. A complete object may lack just its newline."""
+    with path.open("r+b") as file:
+        size = file.seek(0, 2)
+        if not size:
+            return
+        file.seek(size - 1)
+        if file.read() == b"\n":
+            return
+        file.seek(0)
+        tail = deque(file, maxlen=1)[0]
+        try:
+            json.loads(tail)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            file.truncate(size - len(tail))
+        else:
+            file.write(b"\n")
 
 
 def rows(path: Path) -> list[Json]:

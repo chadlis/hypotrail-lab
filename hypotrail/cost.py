@@ -111,6 +111,7 @@ class Ledger:
         self.path = path
         self.ceiling = ceiling
         self.spent = Decimal()
+        self.payments = 0
         self.reserved = Decimal()
         self.seq = 0
         self.held: dict[str, Decimal] = {}
@@ -121,6 +122,7 @@ class Ledger:
     def _apply(self, key: str, event: str, amount: Decimal) -> None:
         self.seq += 1
         if event == "spend":
+            self.payments += 1
             self.spent += amount
         elif event == "reserve":
             self.accounts.setdefault(key.partition(":")[0], set()).add(key)

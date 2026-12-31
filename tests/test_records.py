@@ -17,7 +17,7 @@ def test_record_creation_resumes_from_existing_prefix(tmp_path: Path, saved: int
     records = closed / "records.jsonl"
     original = records.read_bytes().splitlines(keepends=True)
     prefix = b"".join(original[:saved])
-    records.write_bytes(prefix)
+    records.write_bytes(prefix + (original[17][:15] if saved == 17 else b""))
     if saved == 288:
         # The old writer could finish all records before saving the run.
         state.write_bytes(frozen)

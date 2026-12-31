@@ -58,6 +58,24 @@ class Trail:
             return {p.name: p.read_bytes() for p in [*paths, *self.closed.glob("seed-*.txt")]}
         return {}
 
+    def _verify_worktree(self) -> bool:
+        status = self._git("status", "--porcelain", "--ignored")
+        if not status:
+            return True
+        # The commit lands before the working copy append. Only finish an exact prefix.
+        if status not in ("M steps.jsonl", "M calls.jsonl"):
+            return False
+        path = self.root / status.removeprefix("M ")
+        if path.is_symlink() or not path.is_file():
+            return False
+        prefix = path.read_bytes()
+        committed = self._git("show", f"HEAD:{path.name}").encode() + b"\n"
+        if not committed.startswith(prefix):
+            return False
+        with path.open("ab") as file:
+            file.write(committed[len(prefix):])
+        return not self._git("status", "--porcelain", "--ignored")
+
     def preflight(self, step: str, *, reason: str = "", seen: str = "",
                   remote: str = "", number: int = 0) -> None:
         if step not in _STEPS:
@@ -76,7 +94,7 @@ class Trail:
             if self.root.exists() and any(self.root.iterdir()):
                 tip = (self.closed / "trail-tip").read_text()
                 if (not (self.root / ".git").is_dir() or self._git("rev-parse", "HEAD") != tip
-                        or self._git("status", "--porcelain", "--ignored")):
+                        or not self._verify_worktree()):
                     errors.append(("SECRET", "Cannot verify changes in the trail."))
         except Refusal as error:
             errors.append((error.code, str(error)))
