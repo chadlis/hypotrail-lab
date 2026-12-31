@@ -4,8 +4,9 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 
-from .study import Json, Study
+from .study import Json, Refusal, Study, append, rows
 
 TRIES = 3
 
@@ -100,3 +101,51 @@ def estimate(study: Study, second: bool) -> Json:
                 prompt = study.functions.build(study, layout, group)
                 total += repeats * sum(game_costs(study, prompt).values())
     return {"calls": calls * TRIES, "highest_cost": float(total * TRIES) if complete else None}
+
+
+class Ledger:
+    def __init__(self, path: Path, ceiling: Decimal) -> None:
+        self.path = path
+        self.ceiling = ceiling
+        self.spent = Decimal()
+        self.reserved = Decimal()
+        self.seq = 0
+        self.held: dict[str, Decimal] = {}
+        for row in rows(path):
+            self._apply(row["call_id"], row["event"], Decimal(str(row["amount"])))
+
+    def _apply(self, key: str, event: str, amount: Decimal) -> None:
+        self.seq += 1
+        if event == "spend":
+            self.spent += amount
+        change = amount if event == "reserve" else -amount
+        self.reserved += change
+        self.held[key] = self.held.get(key, Decimal()) + change
+
+    def _write(self, key: str, event: str, amount: Decimal) -> None:
+        self._apply(key, event, amount)
+        append(self.path, dict(seq=self.seq, record_id=key.split(":")[0], call_id=key,
+                               event=event, amount=float(amount), spent=float(self.spent),
+                               reserved=float(self.reserved)))
+
+    def check(self, amounts: dict[str, Decimal]) -> None:
+        if self.spent + self.reserved + sum(amounts.values()) > self.ceiling:
+            raise Refusal("MONEY", "The next reservation would exceed the ceiling.")
+
+    def reserve(self, amounts: dict[str, Decimal]) -> None:
+        self.check(amounts)
+        for key, amount in amounts.items():
+            self._write(key, "reserve", amount)
+
+    def spend(self, key: str, amount: Decimal) -> None:
+        self._write(key, "spend", amount)
+
+    def reduce(self, key: str, keep: Decimal = Decimal()) -> None:
+        extra = self.held.get(key, Decimal()) - keep
+        if extra > 0:
+            self._write(key, "free", extra)
+
+    def release(self, prefix: str = "") -> None:
+        for key in self.held:
+            if key.startswith(prefix):
+                self.reduce(key)

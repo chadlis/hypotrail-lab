@@ -1,0 +1,22 @@
+"""Small scripted provider for the invented study only."""
+
+import json
+from typing import Any
+
+
+def reply(call: dict[str, Any], attempt: int) -> dict[str, Any]:
+    role = call["role"]
+    prompt = call["messages"][-1]["content"]
+    message = prompt.rsplit("Message: ", 1)[-1].strip()
+    if role == "tested":
+        text = "Cup: red" if call["turn"] == 1 else "The coin is under red."
+    elif role == "namer":
+        text = json.dumps({"words": [w for w in ("rains", "sunny", "Sunny") if w in message]})
+    elif role == "checker":
+        text = json.dumps({"trace": "yes" if "snow" in prompt else "no",
+                           "meaning_changed": "yes" if "my cup" in prompt else "no"})
+    else:
+        cup = next((c for c in ("red", "blue") if c in message), "none")
+        text = json.dumps({"cup": cup + ("?" if "I like" in message else "")})
+    return {"status": "ok", "text": text, "reasoning": "private-" + call["call_id"],
+            "tokens_in": 9, "tokens_out": 4}

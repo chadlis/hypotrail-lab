@@ -4,6 +4,7 @@ import secrets
 from pathlib import Path
 
 from .cost import estimate
+from .run import run_games
 from .study import Freeze, Json, Refusal, State, Study, require_no
 from .trail import Trail
 from .validation import open_fields, validate
@@ -70,6 +71,8 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
         return check(study, state, trail)
     if args.command == "freeze":
         return freeze(args, study, state, trail)
+    if args.command == "run":
+        return run_games(study, state, trail, args.provider, args.new_run, args.reason, args.stop_after)
     raise Refusal("NOT_BUILT", "Unknown command.")
 
 
@@ -82,6 +85,9 @@ def main() -> int:
     parser.add_argument("--seen", type=str.strip, default="")
     parser.add_argument("--reason", type=str.strip, default="")
     parser.add_argument("--seed", type=int)
+    parser.add_argument("--provider", default="")
+    parser.add_argument("--stop-after", type=int)
+    parser.add_argument("--new-run", action="store_true")
     args = parser.parse_args()
     try:
         code, message, data = execute(args)

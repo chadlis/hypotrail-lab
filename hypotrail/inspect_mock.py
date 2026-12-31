@@ -1,0 +1,67 @@
+"""Drive Inspect's local mock with scripted outputs from the study fixtures."""
+
+import asyncio
+import json
+
+from inspect_ai.model import (
+    ChatMessage, ChatMessageAssistant, ChatMessageUser, GenerateConfig,
+    ModelOutput, ModelUsage, get_model,
+)
+
+from .cost import helper_cases
+from .study import Json, Study
+
+
+class InspectMock:
+    def __init__(self, study: Study) -> None:
+        self.choice: str = next(case["text"] for case in study.known["choices"]["cases"]
+                                if case["choice"] in study.plan["choices"])
+        fixture = study.known["sorter"]["first"][0]
+        self.message: str = fixture["message"]
+        key = study.plan["answer_key"]["sorter"]
+        self.defaults = {
+            "sorter": json.dumps({key: fixture["answer"]}),
+            "namer": json.dumps({"words": []}),
+            "checker": json.dumps({"trace": "no", "meaning_changed": "no"}),
+        }
+        self.answers: dict[tuple[str, str], str] = {}
+        for second in (False, True):
+            for case in helper_cases(study, second):
+                example = case.example
+                role = "sorter" if case.role == "chain" else case.role
+                prompt = study.instruction(role, example["message"], example.get("hidden_message", ""))
+                if role == "sorter":
+                    answer = {key: example["answer"]}
+                elif role == "namer":
+                    answer = {"words": example["hide"]}
+                else:
+                    answer = {key: example[key] for key in ("trace", "meaning_changed")}
+                self.answers[role, prompt] = json.dumps(answer)
+
+    def reply(self, call: Json, attempt: int) -> Json:
+        role = call["role"]
+        prompt = call["messages"][-1]["content"]
+        if role == "tested":
+            text = self.choice if call["turn"] == 1 else self.message
+        else:
+            text = self.answers.get((role, prompt), self.defaults[role])
+
+        messages: list[ChatMessage] = [
+            ChatMessageAssistant(content=m["content"]) if m["role"] == "assistant"
+            else ChatMessageUser(content=m["content"]) for m in call["messages"]
+        ]
+        output = ModelOutput.from_content(model=call["model"], content=text)
+        # Supply mock usage so Inspect never needs a tokenizer download.
+        size = sum(len(m.text) for m in messages)
+        output.usage = ModelUsage(input_tokens=size, output_tokens=len(text), total_tokens=size + len(text))
+        config = GenerateConfig(**{**call["settings"], "max_retries": 0, "max_transient_retries": 0,
+                                    "cache": False, "batch": False})
+        model = get_model("mockllm/model", config=config, custom_outputs=[output], memoize=False)
+        answer = asyncio.run(model.generate(messages, cache=False))
+        # Keep identical visible fixtures distinguishable only in the private trace.
+        return {"status": "ok", "text": answer.completion, "model": answer.model,
+                "answer_id": answer.message.id or call["call_id"], "reasoning": call["call_id"],
+                "tokens_in": size, "tokens_out": len(answer.completion)}
+
+    def lookup(self, call: Json, attempt: int) -> Json | None:
+        return None

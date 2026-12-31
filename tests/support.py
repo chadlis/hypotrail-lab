@@ -11,6 +11,7 @@ class Trial:
         self.study = base / "study"
         self.work = base / "work"
         self.remote = base / "remote.git"
+        self.provider = "fake:tests/fake.py"
         shutil.copytree(Path("studies/example"), self.study)
         self.plan: dict[str, Any] = json.loads((self.study / "plan.json").read_text())
         subprocess.run(["git", "init", "--bare", "-q", self.remote], check=True)
@@ -35,3 +36,15 @@ class Trial:
     def freeze(self, expect: str = "DONE") -> dict[str, Any]:
         return self.cli("freeze", "--remote", str(self.remote), "--seen", "nothing",
                         "--seed", "13", expect=expect)
+
+    def log(self, name: str) -> list[dict[str, Any]]:
+        path = self.work / "closed" / f"{name}.jsonl"
+        return [json.loads(row) for row in path.read_text().splitlines()] if path.exists() else []
+
+    def start(self) -> None:
+        self.save()
+        self.cli("check")
+        self.freeze()
+
+    def run(self, *args: str, expect: str = "DONE") -> None:
+        self.cli("run", "--provider", self.provider, *args, expect=expect)

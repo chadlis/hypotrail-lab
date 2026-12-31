@@ -114,3 +114,26 @@ class State:
         temp = self.closed / "state.tmp"
         temp.write_text(json.dumps(raw))
         temp.replace(self.closed / "state.json")
+
+
+def rows(path: Path) -> list[Json]:
+    if not path.exists():
+        return []
+    with path.open() as file:
+        return [json.loads(line) for line in file]
+
+
+def append(path: Path, row: Json) -> None:
+    with path.open("a") as file:
+        file.write(json.dumps(row) + "\n")
+
+
+@dataclass(frozen=True)
+class Record:
+    record_id: str
+    run: int
+    stage: str
+    layout: int
+    group: str
+    repeat: int
+    order: int
