@@ -109,8 +109,10 @@ class Proofs:
         return result
 
     def _save(self, step: Json, **fields: object) -> None:
-        self.seq += 1
         name = step["name"]
+        if self.state.blind():
+            check_blind(self.study, done=name, note=str(fields.get("note", "")))
+        self.seq += 1
         progress = self.progress[name]
         row = dict(seq=self.seq, time=now(), step=name, kind=step["proof"]["kind"],
                    fingerprints=progress.fingerprints, **fields)
@@ -135,12 +137,10 @@ class Proofs:
             if show or number is not None or value is not None:
                 raise bad
             if not note or not note.strip():
-                raise Refusal("REASON_MISSING", "Give a note about the completed step.")
+                raise Refusal("REASON_MISSING", "Use --note to describe the completed step.")
             if not ready:
                 raise not_ready
-            scan("note", note.encode())
-            if self.state.blind():
-                check_blind(self.study, "", note, None)
+            scan("--note", note.encode())
             self._save(step, note=note.strip())
         else:
             if show or note is not None or number is not None or value is None:

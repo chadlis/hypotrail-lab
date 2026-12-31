@@ -179,7 +179,7 @@ class Trail:
                 self._restore(tip)
             if self.blind:
                 previous = self.root / f"freeze-{number - 1}" if step == "freeze" else None
-                check_blind(self.study, reason, seen, previous)
+                check_blind(self.study, previous, reason=reason, seen=seen)
         except (OSError, UnicodeError, subprocess.CalledProcessError):
             raise Refusal("SECRET", "Cannot check the trail.") from None
 

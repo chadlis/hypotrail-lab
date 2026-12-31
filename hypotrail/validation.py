@@ -1,5 +1,6 @@
 """Refuse incomplete plans before starting a study."""
 
+import json
 import math
 import re
 from decimal import Decimal
@@ -7,6 +8,7 @@ from typing import TypeGuard
 
 from .cost import exchange, helper_cases
 from .fields import exists, numeric_field, read_list
+from .privacy import scan
 from .study import Json, Study, normalize
 
 HELPERS = ("namer", "checker", "sorter")
@@ -166,15 +168,17 @@ def _hand_steps(study: Study) -> list[tuple[str, str]]:
     if not isinstance(steps, list):
         return [("PLAN_INCOMPLETE", "Give the by_hand list.")]
     moments = ("freeze", "run", "measure", "report --look", "report --final", "report --release")
-    seen: set[str] = set()
+    seen = {"plan", "open-fields", "check", "freeze", "push", "run", "pending", "repair",
+            "measure", "label", "look", "final-report", "release", "finished"}
     problems = []
     for i, step in enumerate(steps, 1):
         if not isinstance(step, dict) or not _text(step.get("name")):
             problems.append(("PLAN_INCOMPLETE", f"Give a name for by_hand step {i}."))
             continue
         name, files = step["name"], step.get("files")
-        if name in seen or not re.fullmatch("[a-z0-9-]+", name):
-            reason = "use a unique lowercase name"
+        scan("by_hand step name", name.encode())
+        if name in seen or not re.fullmatch("[a-z][a-z0-9-]*", name):
+            reason = "use a unique name starting with a lowercase letter, outside the next table"
         elif set(step) != {"name", "do", "before", "files", "proof"}:
             reason = "check the step fields"
         elif not _text(step.get("do")) or step.get("before") not in moments:
@@ -461,6 +465,10 @@ def _check_results(plan: Json, answers: set[str], helper_texts: set[str]) -> lis
 
 def validate(study: Study) -> list[tuple[str, str]]:
     plan = study.plan
+    try:
+        json.dumps(plan, ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        return [("PLAN_INCOMPLETE", "Use valid UTF-8 text in plan.json.")]
     if any(len(plan.get(key, [])) > 1 for key in ("questions", "comparisons")):
         return [("NOT_BUILT", "Only one question and one comparison are supported.")]
     if unknown := _unknown(study):

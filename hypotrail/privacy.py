@@ -56,7 +56,7 @@ def _pieces(name: str, data: bytes) -> Counter[str]:
     return Counter(data.decode().splitlines())
 
 
-def check_blind(study: Study, reason: str, seen: str, previous: Path | None) -> None:
+def check_blind(study: Study, previous: Path | None = None, **options: str) -> None:
     groups = sorted(study.groups, key=len, reverse=True)
     group = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, groups)) + ")", re.I)
 
@@ -71,8 +71,8 @@ def check_blind(study: Study, reason: str, seen: str, previous: Path | None) -> 
         if terms(text):
             raise Refusal("LEAK", f"Remove group names and numbers from {field}.")
 
-    check("--reason", reason)
-    check("--seen", seen)
+    for option, text in options.items():
+        check(f"--{option}", text)
     if previous is None:
         return
     plan = json.loads((previous / "plan.json").read_bytes())
