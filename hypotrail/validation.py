@@ -226,7 +226,7 @@ def _unsupported(study: Study) -> bool:
         or plan["money"]["strict"] is not True
         or plan["looks"]["number"] != 2
         or plan["copies"]["same_answer_id"] is not True
-        or not _text(raw) or normalize(raw) not in ("with the full table", "never")
+        or not _text(raw) or normalize(raw) not in ("with the full table", "never", "never.")
         or any(not _text(value) or normalize(value) != expected for value, expected in fixed)
         or any(not isinstance(m, dict) or isinstance(m.get("model"), list) for m in models.values())
         or any(m.get("settings", {}).get("batch") for m in models.values())

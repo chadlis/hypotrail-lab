@@ -102,7 +102,8 @@ class Trail:
 
     def record(self, step: str, *, reason: str = "", seen: str = "", remote: str = "",
                number: int = 0, reports: dict[str, bytes] | None = None,
-               accepted: set[str] | None = None) -> None:
+               accepted: set[str] | None = None) -> bool:
+        """Record the step locally and return whether the push arrived."""
         self.preflight(step, reason=reason, seen=seen, remote=remote, number=number)
         self.root.mkdir(parents=True, exist_ok=True)
         self.closed.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -140,12 +141,12 @@ class Trail:
             if prior.exists():
                 additions["calls.jsonl"] = additions["calls.jsonl"].removeprefix(prior.read_bytes())
         try:
-            self._commit(step, message, additions, remote, number)
+            return self._commit(step, message, additions, remote, number)
         except (OSError, subprocess.CalledProcessError):
             raise Refusal("PUSH_FAILED", "Could not record this step in Git.") from None
 
     def _commit(self, step: str, message: str, additions: dict[str, bytes],
-                remote: str, number: int) -> None:
+                remote: str, number: int) -> bool:
         tip = self.closed / "trail-tip"
         parents: list[str] = []
         if not tip.exists():
@@ -166,7 +167,7 @@ class Trail:
                 self._git("update-index", "--add", "--cacheinfo", "100644", blob, name, index=index)
             tree = self._git("write-tree", index=index)
             commit = self._git("commit-tree", tree, *parents, "-m", message)
-            self._push(commit, remote, step == "freeze")
+            arrived = self._push(commit, remote, step == "freeze")
             if step == "freeze":
                 (self.closed / f"freeze-{number}.sha").write_text(commit)
             self._git("update-ref", "HEAD", commit)
@@ -177,8 +178,9 @@ class Trail:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("ab" if name.endswith(".jsonl") else "wb") as file:
                 file.write(data)
+        return arrived
 
-    def _push(self, commit: str, remote: str, freeze: bool) -> None:
+    def _push(self, commit: str, remote: str, freeze: bool) -> bool:
         origin = "origin" in self._git("remote").splitlines()
         if freeze:
             if not remote or remote.startswith("-"):
@@ -186,7 +188,7 @@ class Trail:
             if Path(remote).exists():
                 remote = str(Path(remote).resolve())
         elif not origin:
-            return  # The first check travels with its freeze.
+            return False  # The first check travels with its freeze.
         branch = self._git("symbolic-ref", "HEAD")
         delayed = self.closed / "delayed"
         try:
@@ -196,8 +198,10 @@ class Trail:
             if freeze:
                 raise
             delayed.touch()
+            return False
         if freeze:
             self._git("remote", "set-url" if origin else "add", "origin", remote)
+        return True
 
     def arrived(self, number: int) -> bool:
         try:

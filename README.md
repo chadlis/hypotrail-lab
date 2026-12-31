@@ -57,11 +57,12 @@ another label in that run makes the comparison exploratory.
 The example uses a **test stand-in** in `tests/second.py`. A real study
 needs an independently written calculation. Keep `work/closed` private.
 Only when the release condition is met, use `study report --release --reason
-"Hand sorting has ended"`. A group with a release condition of `never` blocks
-release. Otherwise, release shares the table, seeds and salt with the Git
-remote. With `publication.raw_answers` set to `never`, the calls and the
-table’s `shown` column stay in `work/closed`. The setting `with the full table`
-publishes both.
+"Hand sorting has ended"`. A release condition of `never` or `Never.` in
+either group blocks release. Otherwise, release shares the table, seeds
+and salt with the Git remote. With `publication.raw_answers` set to `never`,
+the calls and the table’s `shown` column stay in `work/closed`. The setting
+`with the full table` publishes both. Check `data.arrived` in the response.
+If it is `false`, repeat the same command to send the release again.
 
 If release returns `SECRET` with `data.found`, use the listed call or record
 IDs to review the matches in `work/closed`. If every match is safe to

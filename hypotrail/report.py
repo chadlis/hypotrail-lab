@@ -204,13 +204,14 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     if release:
         if not state.runs or not state.runs[-1].final:
             raise Refusal("NOT_RELEASED", "Finish the report before release.")
-        if any(normalize(study.stage["release"][g]) == "never" for g in study.groups):
+        if any(normalize(study.stage["release"][g]) in ("never", "never.") for g in study.groups):
             raise Refusal("NOT_RELEASED", "The plan rules out release for a group.")
         if not reason:
             raise Refusal("REASON_MISSING", "Explain why release is allowed now.")
-        trail.record("release", reason=reason, accepted=accepted)
+        arrived = trail.record("release", reason=reason, accepted=accepted)
         shutil.copyfile(trail.root / "table.csv", public / "table.csv")
-        return "DONE", "Table released.", {}
+        message = "Table released." if arrived else "The release did not arrive. Repeat this command to retry."
+        return "DONE", message, {"arrived": arrived}
 
     if not state.runs:
         raise Refusal("STAGE_OPEN", "The study is still open.")

@@ -49,14 +49,30 @@ def test_raw_answers_stay_closed(tmp_path: Path, extra: str) -> None:
     assert len(rows) == 8 and "shown" not in rows[0]
 
 
-def test_one_group_can_block_release(tmp_path: Path) -> None:
+@pytest.mark.parametrize("condition", ["Never", "Never."])
+def test_one_group_can_block_release(tmp_path: Path, condition: str) -> None:
     t = Trial(tmp_path)
-    t.plan["stages"][0]["release"]["note"] = "Never"
+    t.plan["stages"][0]["release"]["note"] = condition
     finish(t, "The coin is under red.")
     head = git(t.remote, "rev-parse", "HEAD")
     t.cli("report", "--release", "--reason", "Study abandoned", expect="NOT_RELEASED")
     assert git(t.remote, "rev-parse", "HEAD") == head
     assert not (t.work / "public/table.csv").exists()
+
+
+def test_retry_delayed_release(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    finish(t, "The coin is under red.")
+    args = ("report", "--release", "--reason", "Hand sorting has ended")
+    offline = t.remote.rename(tmp_path / "offline.git")
+    delayed = t.cli(*args)
+    assert delayed["data"]["arrived"] is False
+    assert "did not arrive" in delayed["message"]
+    assert "calls.jsonl" not in git(offline, "ls-tree", "--name-only", "HEAD")
+    offline.rename(t.remote)
+    assert t.cli(*args)["data"]["arrived"] is True
+    assert git(t.remote, "rev-parse", "HEAD") == git(t.work / "trail", "rev-parse", "HEAD")
+    assert git(t.remote, "show", "HEAD:calls.jsonl") == (t.work / "closed/calls.jsonl").read_text().strip()
 
 
 def test_release_requires_every_exact_match(tmp_path: Path) -> None:
@@ -94,7 +110,7 @@ def test_release_requires_every_exact_match(tmp_path: Path) -> None:
 
 def test_accept_does_not_apply_to_withheld_answers(tmp_path: Path) -> None:
     t = Trial(tmp_path)
-    t.plan["publication"]["raw_answers"] = "never"
+    t.plan["publication"]["raw_answers"] = "Never."
     finish(t, "Password = cup.")
     salt = (t.work / "closed/salt.txt").read_bytes()
     fingerprint = hashlib.sha256(salt + b"Password = cup.").hexdigest()[:16]
