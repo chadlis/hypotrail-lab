@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .privacy import check_answers, check_blind, scan
-from .study import Json, Refusal, Study, now
+from .study import Json, Refusal, Study, now, rows
 
 _STEPS = {"check", "freeze", "start", "stop", "end", "measure", "sort", "look", "final", "release"}
 
@@ -196,6 +196,13 @@ class Trail:
         message = f"{step} {stamp[:13]}:00 UTC"
         scan("commit message", message.encode())
         try:
+            if "proofs.jsonl" in hashes:
+                # The trail itself records which notes have already travelled, even after a retry.
+                sent = {note["seq"] for row in rows(self.root / "steps.jsonl") for note in row.get("notes", [])}
+                notes = [{k: row[k] for k in ("seq", "step", "note")}
+                         for row in rows(self.closed / "proofs.jsonl") if "note" in row and row["seq"] not in sent]
+                if notes:
+                    entry["notes"] = notes
             additions = self._payload(step, number)
             if reports:
                 additions.update(reports)
