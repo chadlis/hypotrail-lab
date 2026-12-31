@@ -51,8 +51,8 @@ class Study:
         self.plan: Json = json.loads(self.files["plan.json"])
         self.stage: Json = self.plan["stages"][0]
         self.groups: list[str] = self.stage["groups"]
-        self.known: Json = json.loads(self.files.get(self.plan["known_cases"], b"{}"))
-        self.layouts: list[Json] = json.loads(self.files.get(self.plan["texts"]["layouts"], b"[]"))
+        self.known: Json = json.loads(self.files[self.plan["known_cases"]])
+        self.layouts: list[Json] = json.loads(self.files[self.plan["texts"]["layouts"]])
         self.functions = load_python(root / "functions.py", self.files["functions.py"])
 
     def text(self, path: str) -> str:

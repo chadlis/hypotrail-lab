@@ -17,15 +17,23 @@ from .trail import Trail
 from .validation import open_fields, validate
 
 
-def check(study: Study, state: State, trail: Trail) -> tuple[str, str, Json]:
-    require_no(validate(study))
-    data = estimate(study, bool(state.runs and state.runs[-1].helper_failures))
-    trail.record("check")
+def check(root: Path, state: State) -> tuple[str, str, Json]:
+    try:
+        study = Study(root)
+        require_no(validate(study))
+        data = estimate(study, bool(state.runs and state.runs[-1].helper_failures))
+    except (OSError, ValueError, LookupError, TypeError, ArithmeticError, AttributeError,
+            SyntaxError, ImportError, NameError, StopIteration):
+        raise Refusal("PLAN_INCOMPLETE", "A required study file or plan field is missing or unreadable.") from None
+    Trail(state.closed.parent, study).record("check")
     state.checked = study.fingerprints()
     state.save()
     message = "Study checked."
     if study.plan["choice_pattern"] is None:
         message += " Skipped known choices while choice_pattern is open."
+    ceiling = study.plan["money"]["ceiling"]
+    if ceiling is not None and data["highest_cost"] is not None and data["highest_cost"] > ceiling:
+        message += " The highest cost is above the ceiling."
     return "DONE", message, data
 
 
@@ -74,16 +82,14 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
 def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
     state = State.load(args.work)
     if args.command == "check":
-        study = Study(args.study)
-    elif args.command == "freeze":
+        return check(args.study, state)
+    if args.command == "freeze":
         study = Study(args.study, state.checked, "NOT_CHECKED")
     elif not state.freezes:
         raise Refusal("NOT_FROZEN", "Freeze the study first.")
     else:
         study = Study(args.study, state.freezes[-1].files)
     trail = Trail(args.work, study, blind=bool(args.reason or args.seen) and state.blind())
-    if args.command == "check":
-        return check(study, state, trail)
     if args.command == "freeze":
         return freeze(args, study, state, trail)
     if args.command == "run":
