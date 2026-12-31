@@ -121,6 +121,7 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
     else:
         study = Study(args.study, state.freezes[-1].files)
     trail = Trail(args.work, study, blind=bool(args.reason or args.seen) and state.blind())
+    trail.resume()
     if args.command == "freeze":
         return freeze(args, study, state, trail)
     if args.command == "run":

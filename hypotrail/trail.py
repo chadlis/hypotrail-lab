@@ -33,8 +33,15 @@ class Trail:
         self.blind = blind
         self.root = work / "trail"
         self.closed = work / "closed"
+        self.pending = self.closed / "trail-pending.json"
+        self.tip = self.closed / "trail-tip"
+        self.recovered = ""
+        self.interrupted = ""
 
     def _git(self, *args: str, index: str = "", data: bytes = b"") -> str:
+        return self._bytes(*args, index=index, data=data).decode().strip()
+
+    def _bytes(self, *args: str, index: str = "", data: bytes = b"") -> bytes:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
         if index:
             env["GIT_INDEX_FILE"] = index
@@ -43,7 +50,7 @@ class Trail:
              "-c", "core.hooksPath=/dev/null", *args],
             cwd=self.root, env=env, input=data, capture_output=True, check=True,
         )
-        return result.stdout.decode().strip()
+        return result.stdout
 
     def _payload(self, step: str, number: int) -> dict[str, bytes]:
         if step == "freeze":
@@ -60,23 +67,90 @@ class Trail:
             return files
         return {}
 
-    def _verify_worktree(self) -> bool:
-        status = self._git("status", "--porcelain", "--ignored")
-        if not status:
-            return True
-        # The commit lands before the working copy append. Only finish an exact prefix.
-        if status not in ("M steps.jsonl", "M calls.jsonl"):
-            return False
-        path = self.root / status.removeprefix("M ")
-        if path.is_symlink() or not path.is_file():
-            return False
-        prefix = path.read_bytes()
-        committed = self._git("show", f"HEAD:{path.name}").encode() + b"\n"
-        if not committed.startswith(prefix):
-            return False
-        with path.open("ab") as file:
-            file.write(committed[len(prefix):])
-        return not self._git("status", "--porcelain", "--ignored")
+    def _restore(self, commit: str, parent: str = "") -> None:
+        """Only complete a prefix or replace the previous committed version of a file."""
+        status = self._bytes("status", "--porcelain", "-z", "--ignored", "--untracked-files=all")
+        repairs: dict[Path, bytes | None] = {}
+        for entry in status.split(b"\0")[:-1]:
+            change, name = entry[:2], os.fsdecode(entry[3:])
+            path = self.root / name
+            if (change not in (b" M", b" D", b"??") or path.is_symlink()
+                    or path.resolve() != self.root.resolve() / name):
+                raise Refusal("SECRET", "Cannot verify changes in the trail.")
+            data = None if change == b"??" else self._bytes("cat-file", "blob", f"{commit}:{name}")
+            if change != b" D":
+                current = path.read_bytes()
+                if data is None or not data.startswith(current):
+                    if not parent or current != self._bytes("cat-file", "blob", f"{parent}:{name}"):
+                        raise Refusal("SECRET", "Cannot verify changes in the trail.")
+            repairs[path] = data
+        for path, data in repairs.items():
+            if data is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if path.name in ("calls.jsonl", "steps.jsonl") and path.parent == self.root:
+                    with path.open("ab") as journal:
+                        journal.write(data[journal.tell():])
+                else:
+                    path.write_bytes(data)
+        if repairs and self._git("status", "--porcelain", "--ignored"):
+            raise Refusal("SECRET", "Cannot verify changes in the trail.")
+
+    def recorded(self, journal: Path) -> bool:
+        """A last label can reach disk before Git even creates the sort commit."""
+        salt = (self.closed / "salt.txt").read_bytes()
+        last = json.loads((self.root / "steps.jsonl").read_bytes().splitlines()[-1])
+        saved = last["fingerprints"].get(journal.name)
+        return bool(saved == hashlib.sha256(salt + journal.read_bytes()).hexdigest())
+
+    def _finish(self, note: Json, index: Path) -> None:
+        commit, parent = note["commit"], note["parent"]
+        if note["number"]:
+            remote = note["remote"]
+            if "origin" in self._git("remote").splitlines():
+                self._git("remote", "set-url", "origin", remote)
+            else:
+                self._git("remote", "add", "origin", remote)
+            (self.closed / f"freeze-{note['number']}.sha").write_text(commit)
+        self._git("update-ref", "HEAD", commit)
+        index.replace(self.root / ".git/index")
+        self.tip.write_text(commit)
+        self._restore(commit, parent)
+        self.pending.unlink()
+
+    def resume(self) -> None:
+        """Resolve an interrupted push before a command relies on the local tip."""
+        if not self.pending.exists():
+            return
+        try:
+            note = json.loads(self.pending.read_bytes())
+            commit, parent = note["commit"], note["parent"]
+            self.interrupted = note["step"]
+            branch = self._git("symbolic-ref", "HEAD")
+            head = self._git("for-each-ref", "--format=%(objectname)", branch)
+            if branch != note["branch"] or head not in (parent, commit):
+                raise Refusal("SECRET", "Cannot verify the trail branch.")
+            if head != commit:
+                remote = note["remote"]
+                try:
+                    refs = self._git("ls-remote", "--refs", "--", remote, branch) if remote else ""
+                except subprocess.CalledProcessError:
+                    raise Refusal("PUSH_FAILED", "Reconnect to verify the interrupted push.") from None
+                if refs.split() != [commit, branch]:
+                    self.pending.unlink()
+                    return
+                (self.closed / "delayed").unlink(missing_ok=True)
+            old_tree = self._git("rev-parse", f"{parent}^{{tree}}") if parent else self._git("mktree")
+            if self._git("write-tree") not in (old_tree, self._git("rev-parse", f"{commit}^{{tree}}")):
+                raise Refusal("SECRET", "Cannot verify the trail index.")
+            with TemporaryDirectory(dir=self.closed) as temp:
+                index = Path(temp).resolve() / "index"
+                self._git("read-tree", commit, index=str(index))
+                self._finish(note, index)
+            self.recovered = note["step"]
+        except (OSError, ValueError, LookupError, subprocess.CalledProcessError):
+            raise Refusal("SECRET", "Cannot recover the trail.") from None
 
     def preflight(self, step: str, *, reason: str = "", seen: str = "",
                   remote: str = "", number: int = 0) -> None:
@@ -88,12 +162,14 @@ class Trail:
             scan("reason", reason.encode())
             scan("seen", seen.encode())
             scan("remote", remote.encode(), remote=True)
-            # Only extend a history checked by us, including any delayed commits.
+            self.resume()
             if self.root.exists() and any(self.root.iterdir()):
-                tip = (self.closed / "trail-tip").read_text()
-                if (not (self.root / ".git").is_dir() or self._git("rev-parse", "HEAD") != tip
-                        or not self._verify_worktree()):
+                if not (self.root / ".git").is_dir():
                     raise Refusal("SECRET", "Cannot verify changes in the trail.")
+                tip = self.tip.read_text() if self.tip.exists() else ""
+                if self._git("for-each-ref", "--format=%(objectname)", self._git("symbolic-ref", "HEAD")) != tip:
+                    raise Refusal("SECRET", "Cannot verify changes in the trail.")
+                self._restore(tip)
             if self.blind:
                 previous = self.root / f"freeze-{number - 1}" if step == "freeze" else None
                 check_blind(self.study, reason, seen, previous)
@@ -134,6 +210,16 @@ class Trail:
                     entry["accepted"] = sorted(accepted)
             additions["steps.jsonl"] = (json.dumps(entry) + "\n").encode()
             scan("steps.jsonl", additions["steps.jsonl"])
+            # Replaying a landed step must not append another identical entry.
+            if self.recovered == step and not delayed.exists():
+                last = json.loads((self.root / "steps.jsonl").read_bytes().splitlines()[-1])
+                same_remote = not remote or self._git("remote", "get-url", "origin") == (
+                    str(Path(remote).resolve()) if Path(remote).exists() else remote)
+                if (same_remote and all(last.get(k) == v for k, v in entry.items() if k not in ("time", "delayed"))
+                        and all((self.root / k).read_bytes() == v for k, v in additions.items()
+                                if k != "steps.jsonl")):
+                    self.recovered = ""
+                    return True
         except (OSError, ValueError, LookupError, TypeError, AttributeError, csv.Error, StopIteration):
             raise Refusal("SECRET", "Cannot check the files for this step.") from None
         if "calls.jsonl" in additions:
@@ -147,61 +233,56 @@ class Trail:
 
     def _commit(self, step: str, message: str, additions: dict[str, bytes],
                 remote: str, number: int) -> bool:
-        tip = self.closed / "trail-tip"
-        parents: list[str] = []
-        if not tip.exists():
+        parent = self.tip.read_text() if self.tip.exists() else ""
+        if not parent:
             self._git("init", "--quiet")
-        else:
-            parents = ["-p", tip.read_text()]
-
-        # A rejected freeze must leave the previous tip and files untouched.
-        with TemporaryDirectory(dir=self.closed) as temp:
-            index = str(Path(temp).resolve() / "index")
-            if parents:
-                self._git("read-tree", "HEAD", index=index)
-            for name, data in additions.items():
-                path = self.root / name
-                if path.exists() and name.endswith(".jsonl"):
-                    data = path.read_bytes() + data
-                blob = self._git("hash-object", "-w", "--stdin", data=data)
-                self._git("update-index", "--add", "--cacheinfo", "100644", blob, name, index=index)
-            tree = self._git("write-tree", index=index)
-            commit = self._git("commit-tree", tree, *parents, "-m", message)
-            arrived = self._push(commit, remote, step == "freeze")
-            if step == "freeze":
-                (self.closed / f"freeze-{number}.sha").write_text(commit)
-            self._git("update-ref", "HEAD", commit)
-            Path(index).replace(self.root / ".git/index")
-            tip.write_text(commit)
-        for name, data in additions.items():
-            path = self.root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("ab" if name.endswith(".jsonl") else "wb") as file:
-                file.write(data)
-        return arrived
-
-    def _push(self, commit: str, remote: str, freeze: bool) -> bool:
-        origin = "origin" in self._git("remote").splitlines()
-        if freeze:
+        if step == "freeze":
             if not remote or remote.startswith("-"):
                 raise Refusal("PUSH_FAILED", "Provide a remote for the freeze.")
             if Path(remote).exists():
                 remote = str(Path(remote).resolve())
-        elif not origin:
-            return False  # The first check travels with its freeze.
+        elif "origin" in self._git("remote").splitlines():
+            remote = "origin"
         branch = self._git("symbolic-ref", "HEAD")
+        # A rejected freeze must leave the previous tip and files untouched.
+        with TemporaryDirectory(dir=self.closed) as temp:
+            index = str(Path(temp).resolve() / "index")
+            if parent:
+                self._git("read-tree", parent, index=index)
+            if number and (self.root / f"freeze-{number}").exists():
+                # A stop can leave a committed freeze before the study adopted its number.
+                names = self._bytes("ls-files", "-z", "--", f"freeze-{number}/")
+                self._git("update-index", "--force-remove", "-z", "--stdin", data=names, index=index)
+            for name, data in additions.items():
+                path = self.root / name
+                if path.exists() and name in ("steps.jsonl", "calls.jsonl"):
+                    data = path.read_bytes() + data
+                blob = self._git("hash-object", "-w", "--stdin", data=data)
+                self._git("update-index", "--add", "--cacheinfo", "100644", blob, name, index=index)
+            tree = self._git("write-tree", index=index)
+            parents = ["-p", parent] if parent else []
+            commit = self._git("commit-tree", tree, *parents, "-m", message)
+            note = dict(commit=commit, parent=parent, step=step, branch=branch, remote=remote, number=number)
+            staged = Path(temp) / "pending"
+            staged.write_text(json.dumps(note))
+            staged.replace(self.pending)
+            arrived = self._push(commit, remote, branch, step == "freeze")
+            self._finish(note, Path(index))
+        return arrived
+
+    def _push(self, commit: str, remote: str, branch: str, freeze: bool) -> bool:
+        if not remote:
+            return False  # The first check travels with its freeze.
         delayed = self.closed / "delayed"
         try:
-            self._git("push", "--", remote or "origin", f"{commit}:{branch}")
+            self._git("push", "--", remote, f"{commit}:{branch}")
             delayed.unlink(missing_ok=True)
+            return True
         except subprocess.CalledProcessError:
             if freeze:
                 raise
             delayed.touch()
             return False
-        if freeze:
-            self._git("remote", "set-url" if origin else "add", "origin", remote)
-        return True
 
     def arrived(self, number: int) -> bool:
         try:
