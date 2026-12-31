@@ -2,10 +2,11 @@
 
 from dataclasses import dataclass, field
 
-from .calls import pending_calls
+from .calls import Calls, NeedsCall, pending_calls
 from .labels import Labels
+from .measure import measure_games
 from .proofs import Proofs
-from .run import new_run_problems
+from .run import new_run_problems, plan_run, start_run
 from .study import Json, Refusal, State, Study, rows
 from .trail import OFFLINE, Trail
 from .validation import open_fields
@@ -102,6 +103,24 @@ def _position(study: Study, state: State, proofs: Proofs, done: list[str]) -> St
     return Step("finished", "program", None, "The study is finished.")
 
 
+def _check_budget(study: Study, state: State, step: Step) -> None:
+    """Replay paid work in memory up to the next reservation needing a new answer."""
+    if not state.runs:
+        state = start_run(state, "")
+    calls = Calls(study, state, None)
+    try:
+        calls.recover()
+        if step.name == "run":
+            plan_run(calls, state)
+        else:
+            measure_games(calls, state)
+    except NeedsCall:
+        pass
+    except Refusal as error:
+        if error.code == "MONEY":
+            step.blocks.append(f"{error.code} {error}")
+
+
 def guide(study: Study, state: State, name: str | None, show: bool,
           note: str | None, number: int | None, value: str | None) -> tuple[str, str, Json]:
     proofs = Proofs(study, state)
@@ -116,6 +135,8 @@ def guide(study: Study, state: State, name: str | None, show: bool,
                           note=note, number=number, value=value)
     if before is None:
         return current.reply(done)
+    if current.name in ("run", "measure"):
+        _check_budget(study, state, current)
     done.extend(s["name"] for s in proofs.steps
                 if s["before"] == before and proofs.done(s) and s["name"] not in done)
     if missing := proofs.missing(before):

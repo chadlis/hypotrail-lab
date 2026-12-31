@@ -108,8 +108,9 @@ def estimate(study: Study, second: bool) -> Json:
 
 
 class Ledger:
-    def __init__(self, path: Path, ceiling: Decimal) -> None:
+    def __init__(self, path: Path, ceiling: Decimal, *, preview: bool = False) -> None:
         self.path = path
+        self.preview = preview
         self.ceiling = ceiling
         self.spent = Decimal()
         self.payments = 0
@@ -133,6 +134,8 @@ class Ledger:
 
     def _write(self, key: str, event: str, amount: Decimal) -> None:
         self._apply(key, event, amount)
+        if self.preview:
+            return
         append(self.path, dict(seq=self.seq, record_id=key.split(":")[0], call_id=key,
                                event=event, amount=float(amount), spent=float(self.spent),
                                reserved=float(self.reserved)))

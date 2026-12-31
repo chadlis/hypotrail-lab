@@ -1,5 +1,6 @@
 import random
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from decimal import Decimal
 from itertools import product
 from uuid import uuid4
 
@@ -67,6 +68,26 @@ def new_run_problems(study: Study, state: State) -> list[tuple[str, str]]:
     return problems
 
 
+def start_run(state: State, reason: str) -> State:
+    run = Run(len(state.runs) + 1, reason, len(state.freezes))
+    return replace(state, runs=[*state.runs, run])
+
+
+def plan_run(calls: Calls, state: State) -> tuple[list[Record], list[Record], dict[str, Decimal]]:
+    study = calls.study
+    games = state.records()
+    missing = missing_records(study, state, len(games))
+    known = calls.known_budget(bool(state.runs[-1].helper_failures))
+    remaining = [g for g in games if not completed(calls, g)] + missing
+    amounts = known
+    if remaining:
+        first = remaining[0]
+        prompt = study.functions.build(study, first.layout, first.group)
+        amounts = known | calls.budget(first.record_id, game_costs(study, prompt))
+    calls.ledger.check(amounts)
+    return missing, remaining, known
+
+
 def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
               reason: str, stop_after: int | None) -> tuple[str, str, Json]:
     previous = state.runs[-1] if state.runs else None
@@ -87,17 +108,10 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
     trail.preflight("start", reason=reason)
     starting = previous is None or new
     if starting:
-        state.runs.append(Run(len(state.runs) + 1, reason, len(state.freezes)))
+        state = start_run(state, reason)
     calls = Calls(study, state, provider(name, study))
     calls.recover()
-    games = state.records()
-    missing = missing_records(study, state, len(games))
-    known = calls.known_budget(bool(state.runs[-1].helper_failures))
-    remaining = [g for g in games if not completed(calls, g)] + missing
-    if remaining:
-        first = remaining[0]
-        prompt = study.functions.build(study, first.layout, first.group)
-        calls.ledger.check(known | calls.budget(first.record_id, game_costs(study, prompt)))
+    missing, remaining, known = plan_run(calls, state)
     if starting:
         state.save()
     for game in missing:
