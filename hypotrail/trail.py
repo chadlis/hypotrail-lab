@@ -1,0 +1,175 @@
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .study import Refusal, Study, now, require_no
+
+_STEPS = {"check", "freeze", "start", "stop", "end", "measure", "sort", "look", "final", "release"}
+_CREDENTIAL = re.compile(
+    rb"""(?ix)
+    -----BEGIN\s+(?:[\w-]+\s+)*PRIVATE\s+KEY
+    | \b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{6,}
+    | \b(?:api[ _-]?key|password|passwd|secret|access[ _-]?token|private[ _-]?key)
+       ["']?\s*[:=]\s*\S
+    | ://[^/\s:]+:[^/\s]+@
+    """
+)
+_SENSITIVE_NAME = re.compile(
+    r"(?i)(?:^|/)(?:\.env\b|id_(?:rsa|ed25519)|secrets?\b|password|api[-_]?key|private[-_]?key)|\.(?:pem|key)$"
+)
+
+
+def _scan(name: str, data: bytes) -> None:
+    if _CREDENTIAL.search(name.encode()) or _SENSITIVE_NAME.search(name):
+        raise Refusal("SECRET", "Possible credential in a file name.")
+    if _CREDENTIAL.search(data):
+        raise Refusal("SECRET", f"Possible credential in {name}.")
+
+
+class Trail:
+    def __init__(self, work: Path, study: Study) -> None:
+        self.study = study
+        self.root = work / "trail"
+        self.closed = work / "closed"
+
+    def _git(self, *args: str, index: str = "", data: bytes = b"") -> str:
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        if index:
+            env["GIT_INDEX_FILE"] = index
+        result = subprocess.run(
+            ["git", "-c", "user.name=Hypotrail", "-c", "user.email=hypotrail@localhost",
+             "-c", "core.hooksPath=/dev/null", *args],
+            cwd=self.root, env=env, input=data, capture_output=True, check=True,
+        )
+        return result.stdout.decode().strip()
+
+    def _payload(self, step: str, number: int) -> dict[str, bytes]:
+        if step == "freeze":
+            return {f"freeze-{number}/{name}": data for name, data in self.study.files.items()}
+        if step == "release":
+            paths = [self.closed / name for name in ("table.csv", "calls.jsonl", "salt.txt")]
+            return {p.name: p.read_bytes() for p in [*paths, *self.closed.glob("seed-*.txt")]}
+        return {}
+
+    def preflight(self, step: str, *, reason: str = "", seen: str = "",
+                  remote: str = "", number: int = 0) -> None:
+        if step not in _STEPS:
+            raise ValueError("Unexpected step")
+        errors: list[tuple[str, str]] = []
+        groups = "|".join(re.escape(g) for g in self.study.groups)
+        if step != "release" and re.search(rf"\d|\b(?:{groups})\b", reason, re.I):
+            errors.append(("LEAK", "Remove group names and numbers from the reason."))
+        try:
+            _scan("reason", reason.encode())
+            _scan("seen", seen.encode())
+            _scan("remote", remote.encode())
+            for name, data in self._payload(step, number).items():
+                _scan(name, data)
+            # Only extend a history checked by us, including any delayed commits.
+            if self.root.exists() and any(self.root.iterdir()):
+                tip = (self.closed / "trail-tip").read_text()
+                if (not (self.root / ".git").is_dir() or self._git("rev-parse", "HEAD") != tip
+                        or self._git("status", "--porcelain", "--ignored")):
+                    errors.append(("SECRET", "Cannot verify changes in the trail."))
+        except Refusal as error:
+            errors.append((error.code, str(error)))
+        except (OSError, UnicodeError, subprocess.CalledProcessError):
+            errors.append(("SECRET", "Cannot check the trail."))
+        require_no(errors)
+
+    def record(self, step: str, *, reason: str = "", seen: str = "", remote: str = "",
+               number: int = 0, reports: dict[str, bytes] | None = None) -> None:
+        self.preflight(step, reason=reason, seen=seen, remote=remote, number=number)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.closed.mkdir(parents=True, mode=0o700, exist_ok=True)
+        salt = self.closed / "salt.txt"
+        if not salt.exists():
+            salt.write_text(secrets.token_hex(32))
+        key = salt.read_bytes()
+        hashes = {"study": hashlib.sha256(key + json.dumps(self.study.fingerprints()).encode()).hexdigest()}
+        for path in self.closed.glob("*.jsonl"):
+            hashes[path.name] = hashlib.sha256(key + path.read_bytes()).hexdigest()
+        delayed = self.closed / "delayed"
+        stamp = now()
+        entry = dict(step=step, time=stamp, reason=reason, seen=seen, fingerprints=hashes,
+                     delayed=delayed.exists())
+        additions = self._payload(step, number)
+        if "calls.jsonl" in additions:
+            prior = self.root / "calls.jsonl"
+            if prior.exists():
+                additions["calls.jsonl"] = additions["calls.jsonl"].removeprefix(prior.read_bytes())
+        if reports:
+            additions.update(reports)
+        additions["steps.jsonl"] = (json.dumps(entry) + "\n").encode()
+        message = f"{step} {stamp[:13]}:00 UTC"
+        _scan("commit message", message.encode())
+        for name, data in additions.items():
+            _scan(name, data)
+        try:
+            self._commit(step, message, additions, remote, number)
+        except (OSError, subprocess.CalledProcessError):
+            raise Refusal("PUSH_FAILED", "Could not record this step in Git.") from None
+
+    def _commit(self, step: str, message: str, additions: dict[str, bytes],
+                remote: str, number: int) -> None:
+        tip = self.closed / "trail-tip"
+        parents: list[str] = []
+        if not tip.exists():
+            self._git("init", "--quiet")
+        else:
+            parents = ["-p", tip.read_text()]
+
+        # A rejected freeze must leave the previous tip and files untouched.
+        with TemporaryDirectory(dir=self.closed) as temp:
+            index = str(Path(temp).resolve() / "index")
+            if parents:
+                self._git("read-tree", "HEAD", index=index)
+            for name, data in additions.items():
+                path = self.root / name
+                if path.exists() and name.endswith(".jsonl"):
+                    data = path.read_bytes() + data
+                blob = self._git("hash-object", "-w", "--stdin", data=data)
+                self._git("update-index", "--add", "--cacheinfo", "100644", blob, name, index=index)
+            tree = self._git("write-tree", index=index)
+            commit = self._git("commit-tree", tree, *parents, "-m", message)
+            if remote and Path(remote).exists():
+                remote = str(Path(remote).resolve())
+            origin = "origin" in self._git("remote").splitlines()
+            if step == "freeze" and not remote:
+                raise Refusal("PUSH_FAILED", "Provide a remote for the freeze.")
+            if remote or origin:
+                branch = self._git("symbolic-ref", "HEAD")
+                delayed = self.closed / "delayed"
+                try:
+                    self._git("push", "--", remote or "origin", f"{commit}:{branch}")
+                    delayed.unlink(missing_ok=True)
+                except subprocess.CalledProcessError:
+                    if step == "freeze":
+                        raise
+                    delayed.touch()
+            if step == "freeze":
+                self._git("remote", "set-url" if origin else "add", "origin", remote)
+                (self.closed / f"freeze-{number}.sha").write_text(commit)
+            self._git("update-ref", "HEAD", commit)
+            Path(index).replace(self.root / ".git/index")
+            tip.write_text(commit)
+        for name, data in additions.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("ab" if name.endswith(".jsonl") else "wb") as file:
+                file.write(data)
+
+    def arrived(self, number: int) -> bool:
+        try:
+            freeze = (self.closed / f"freeze-{number}.sha").read_text()
+            branch = self._git("symbolic-ref", "HEAD")
+            remote = self._git("ls-remote", "--exit-code", "origin", branch).split()[0]
+            self._git("merge-base", "--is-ancestor", freeze, remote)
+            return True
+        except (OSError, subprocess.CalledProcessError):
+            return False

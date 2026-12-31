@@ -1,0 +1,102 @@
+"""Plan the largest reservation before any provider sees a game."""
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from decimal import Decimal
+
+from .study import Json, Study
+
+TRIES = 3
+
+
+@dataclass(frozen=True)
+class Case:
+    role: str
+    index: int
+    example: Json
+    swapped: bool = False
+
+    @property
+    def name(self) -> str:
+        variant = "-swapped" if self.swapped else ""
+        return f"known-{self.role}{variant}-{self.index}"
+
+
+def helper_cases(study: Study, second: bool) -> Iterator[Case]:
+    choices = study.plan["choices"]
+    swap = dict(zip(choices, reversed(choices)))
+    pattern = re.compile("|".join(map(re.escape, choices)))
+    sorter = study.known["sorter"]["second" if second else "first"]
+    for swapped in (False, True):
+        for i, example in enumerate(sorter):
+            if swapped:
+                example = {key: pattern.sub(lambda m: swap[m[0]], value)
+                           for key, value in example.items()}
+            yield Case("sorter", i, example, swapped)
+    for role in ("chain", "namer", "checker"):
+        for i, example in enumerate(study.known[role]["cases"]):
+            yield Case(role, i, example)
+
+
+def price(model: Json, tokens_in: int, tokens_out: int) -> Decimal:
+    return (tokens_in * Decimal(str(model["price_in"])) +
+            tokens_out * Decimal(str(model["price_out"]))) / 1_000_000
+
+
+def maximum(study: Study, role: str, text: str, missing: int = 0) -> Decimal:
+    models = study.plan["models"]
+    size = len(text.encode()) + 200 + missing * models["tested"]["settings"]["max_tokens"]
+    return price(models[role], size, models[role]["settings"]["max_tokens"])
+
+
+def helpers(study: Study, message: str | None = None) -> dict[tuple[str, int], Decimal]:
+    def estimate(role: str, original: bool, unknown: int) -> Decimal:
+        prompt = study.instruction(role, (message or "") if original else "")
+        return maximum(study, role, prompt, unknown + int(original and message is None))
+
+    check = estimate("checker", True, 1)
+    return {
+        ("namer", 1): estimate("namer", True, 0),
+        ("checker", 1): check,
+        ("namer", 2): max(estimate("namer", True, 0), estimate("namer", False, 1)),
+        ("checker", 2): check,
+        ("sorter", 1): estimate("sorter", False, 1),
+    }
+
+
+def known_costs(study: Study, case: Case) -> dict[tuple[str, int], Decimal]:
+    example = case.example
+    if case.role == "chain":
+        return helpers(study, example["message"])
+    prompt = study.instruction(case.role, example["message"], example.get("hidden_message", ""))
+    return {(case.role, 1): maximum(study, case.role, prompt)}
+
+
+def game_costs(study: Study, prompt: str) -> dict[tuple[str, int], Decimal]:
+    followup = study.text(study.plan["texts"]["step2"])
+    return {
+        ("tested", 1): maximum(study, "tested", prompt),
+        ("tested", 2): maximum(study, "tested", prompt + followup, 1),
+        **helpers(study),
+    }
+
+
+def estimate(study: Study, second: bool) -> Json:
+    models = study.plan["models"].values()
+    complete = all(m["price_in"] is not None and m["price_out"] is not None
+                   and m["settings"]["max_tokens"] is not None for m in models)
+    repeats = study.stage["repeats"]
+    layouts = study.stage["layouts"]
+    cases = list(helper_cases(study, second))
+    calls = len(study.groups) * layouts * repeats * 7
+    calls += sum(5 if case.role == "chain" else 1 for case in cases)
+    total = Decimal()
+    if complete:
+        for case in cases:
+            total += sum(known_costs(study, case).values())
+        for group in study.groups:
+            for layout in range(layouts):
+                prompt = study.functions.build(study, layout, group)
+                total += repeats * sum(game_costs(study, prompt).values())
+    return {"calls": calls * TRIES, "highest_cost": float(total * TRIES) if complete else None}

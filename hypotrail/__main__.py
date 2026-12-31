@@ -1,0 +1,97 @@
+import argparse
+import json
+import secrets
+from pathlib import Path
+
+from .cost import estimate
+from .study import Freeze, Json, Refusal, State, Study, require_no
+from .trail import Trail
+from .validation import open_fields, validate
+
+
+def check(study: Study, state: State, trail: Trail) -> tuple[str, str, Json]:
+    require_no(validate(study))
+    data = estimate(study, False)
+    trail.record("check")
+    state.checked = study.fingerprints()
+    state.save()
+    message = "Study checked."
+    if study.plan["choice_pattern"] is None:
+        message += " Skipped known choices while choice_pattern is open."
+    return "DONE", message, data
+
+
+def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -> tuple[str, str, Json]:
+    files = study.fingerprints()
+    problems = []
+    if fields := open_fields(study):
+        problems.append(("OPEN_FIELD", ", ".join(fields)))
+    if not args.seen:
+        problems.append(("SEEN_MISSING", "Say what you have already seen."))
+    if state.freezes and not args.reason:
+        problems.append(("REASON_MISSING", "Give a reason for another freeze."))
+    require_no(problems)
+    number = len(state.freezes) + 1
+    changes: list[str] = []
+    if state.freezes:
+        previous = state.freezes[-1].files
+        changes = sorted(k for k in files.keys() | previous.keys() if files.get(k) != previous.get(k))
+        if "plan.json" in changes:
+            old = json.loads((state.closed / "plan.json").read_text())
+            changes.remove("plan.json")
+            changes += sorted(k for k in old.keys() | study.plan.keys() if old.get(k) != study.plan.get(k))
+    trail.record("freeze", reason=args.reason, seen=args.seen, remote=args.remote, number=number)
+    seed = args.seed if args.seed is not None else secrets.randbits(128)
+    (state.closed / f"seed-{number}.txt").write_text(str(seed))
+    (state.closed / "plan.json").write_bytes(study.files["plan.json"])
+    state.freezes.append(Freeze(number, args.reason, args.seen, files, changes))
+    if state.runs:
+        run = state.runs[-1]
+        run.exploratory |= bool(set(changes) - {"choice_pattern"})
+        if "choice_pattern" in changes:
+            run.finished = False
+        run.measured = False
+    state.save()
+    return "DONE", "Study frozen.", {"freeze": f"freeze-{number}"}
+
+
+def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
+    state = State.load(args.work)
+    if args.command == "check":
+        study = Study(args.study)
+    elif args.command == "freeze":
+        study = Study(args.study, state.checked, "NOT_CHECKED")
+    elif not state.freezes:
+        raise Refusal("NOT_FROZEN", "Freeze the study first.")
+    else:
+        study = Study(args.study, state.freezes[-1].files)
+    trail = Trail(args.work, study)
+    if args.command == "check":
+        return check(study, state, trail)
+    if args.command == "freeze":
+        return freeze(args, study, state, trail)
+    raise Refusal("NOT_BUILT", "Unknown command.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="python -m hypotrail")
+    parser.add_argument("command")
+    parser.add_argument("--study", required=True, type=Path)
+    parser.add_argument("--work", required=True, type=Path)
+    parser.add_argument("--remote", default="")
+    parser.add_argument("--seen", type=str.strip, default="")
+    parser.add_argument("--reason", type=str.strip, default="")
+    parser.add_argument("--seed", type=int)
+    args = parser.parse_args()
+    try:
+        code, message, data = execute(args)
+        status = 4 if code == "STOPPED" else 0
+    except Refusal as error:
+        code, message, data = error.code, str(error), {}
+        status = 3
+    print(json.dumps({"ok": status == 0, "code": code, "message": message, "data": data}))
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

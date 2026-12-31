@@ -1,0 +1,116 @@
+import hashlib
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+Json = dict[str, Any]
+
+
+class Refusal(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def require_no(problems: list[tuple[str, str]]) -> None:
+    if problems:
+        raise Refusal(problems[0][0], " ".join(f"{code} {why}" for code, why in problems))
+
+
+def load_python(path: Path, source: bytes) -> ModuleType:
+    # Read the checked source directly. Timestamp-based bytecode may be stale.
+    module = ModuleType(path.stem)
+    module.__file__ = str(path)
+    sys.modules[path.stem] = module
+    exec(compile(source, str(path), "exec"), module.__dict__)
+    return module
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Study:
+    def __init__(self, root: Path, expected: dict[str, str] | None = None,
+                 mismatch: str = "FILE_CHANGED") -> None:
+        self.root = root
+        self.files = {
+            p.relative_to(root).as_posix(): p.read_bytes()
+            for p in sorted(root.rglob("*"))
+            if not {".git", "__pycache__"}.intersection(p.parts)
+            and p.is_file() and p.suffix != ".pyc"
+        }
+        if expected is not None and (not expected or self.fingerprints() != expected):
+            raise Refusal(mismatch, "Study files do not match. Check and freeze them first.")
+        self.plan: Json = json.loads(self.files["plan.json"])
+        self.stage: Json = self.plan["stages"][0]
+        self.groups: list[str] = self.stage["groups"]
+        self.known: Json = json.loads(self.files.get(self.plan["known_cases"], b"{}"))
+        self.layouts: list[Json] = json.loads(self.files.get(self.plan["texts"]["layouts"], b"[]"))
+        self.functions = load_python(root / "functions.py", self.files["functions.py"])
+
+    def text(self, path: str) -> str:
+        return self.files[path].decode()
+
+    def fingerprints(self) -> dict[str, str]:
+        return {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()}
+
+    def instruction(self, role: str, message: str, hidden: str = "") -> str:
+        paths = self.plan["instructions"]
+        fields = {"rule": self.text(paths["rule"]), "message": message, "hidden_message": hidden}
+        return re.sub(r"{(rule|message|hidden_message)}", lambda m: fields[m[1]], self.text(paths[role]))
+
+
+@dataclass
+class Freeze:
+    number: int
+    reason: str
+    seen: str
+    files: dict[str, str]
+    changes: list[str]
+
+
+@dataclass
+class Run:
+    number: int
+    reason: str
+    freeze: int
+    finished: bool = False
+    measured: bool = False
+    failure: str = ""
+    exploratory: bool = False
+    decision: str = ""
+    final: bool = False
+
+
+@dataclass
+class State:
+    closed: Path
+    checked: dict[str, str] = field(default_factory=dict)
+    freezes: list[Freeze] = field(default_factory=list)
+    runs: list[Run] = field(default_factory=list)
+
+    @classmethod
+    def load(cls, work: Path) -> "State":
+        closed = work / "closed"
+        path = closed / "state.json"
+        if not path.exists():
+            return cls(closed)
+        raw = json.loads(path.read_text())
+        raw["freezes"] = [Freeze(**f) for f in raw["freezes"]]
+        raw["runs"] = [Run(**r) for r in raw["runs"]]
+        return cls(closed, **raw)
+
+    def save(self) -> None:
+        self.closed.mkdir(parents=True, mode=0o700, exist_ok=True)
+        self.closed.chmod(0o700)
+        raw = asdict(self)
+        del raw["closed"]
+        temp = self.closed / "state.tmp"
+        temp.write_text(json.dumps(raw))
+        temp.replace(self.closed / "state.json")
