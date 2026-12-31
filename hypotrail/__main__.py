@@ -81,7 +81,7 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
         raise Refusal("NOT_FROZEN", "Freeze the study first.")
     else:
         study = Study(args.study, state.freezes[-1].files)
-    trail = Trail(args.work, study)
+    trail = Trail(args.work, study, blind=bool(args.reason or args.seen) and state.blind())
     if args.command == "check":
         return check(study, state, trail)
     if args.command == "freeze":

@@ -13,29 +13,43 @@ _STEPS = {"check", "freeze", "start", "stop", "end", "measure", "sort", "look", 
 _CREDENTIAL = re.compile(
     rb"""(?ix)
     -----BEGIN\s+(?:[\w-]+\s+)*PRIVATE\s+KEY
-    | \b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{6,}
+    | (?<![a-z0-9])(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|hf_)[a-z0-9_-]{6,}
+    | eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+
     | (?<![a-z0-9])(?:api[ _-]?key|password|passwd|secret|access[ _-]?token|private[ _-]?key)
        ["']?\s*[:=]\s*\S
     | \bbearer\s+\S+
     | ://[^/\s:]+:[^/\s]+@
     """
 )
+_EMAIL = re.compile(rb"(?i)(?<=[a-z0-9._%+-])@((?:[a-z0-9-]+\.)+[a-z]{2,})\b")
+_RESERVED = {b"example.com", b"example.org", b"example.net"}
+_NUMBERS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty "
+    "ninety hundred thousand million billion trillion"
+).split()
 _SENSITIVE_NAME = re.compile(
     r"(?i)(?:^|[/. _-])(?:\.env\b|id_(?:rsa|ed25519)|secrets?\b|password|api[-_]?key|private[-_]?key)"
     r"|\.(?:pem|key)$"
 )
 
 
-def _scan(name: str, data: bytes) -> None:
-    if _CREDENTIAL.search(name.encode()) or _SENSITIVE_NAME.search(name):
+def _private_email(data: bytes) -> bool:
+    return any(match[1].lower() not in _RESERVED for match in _EMAIL.finditer(data))
+
+
+def _scan(name: str, data: bytes, *, remote: bool = False) -> None:
+    encoded = name.encode()
+    if _CREDENTIAL.search(encoded) or _private_email(encoded) or _SENSITIVE_NAME.search(name):
         raise Refusal("SECRET", "Possible credential in a file name.")
-    if _CREDENTIAL.search(data):
+    if _CREDENTIAL.search(data) or (not remote and _private_email(data)):
         raise Refusal("SECRET", f"Possible credential in {name}.")
 
 
 class Trail:
-    def __init__(self, work: Path, study: Study) -> None:
+    def __init__(self, work: Path, study: Study, blind: bool = False) -> None:
         self.study = study
+        self.blind = blind
         self.root = work / "trail"
         self.closed = work / "closed"
 
@@ -81,13 +95,15 @@ class Trail:
         if step not in _STEPS:
             raise ValueError("Unexpected step")
         errors: list[tuple[str, str]] = []
-        groups = "|".join(re.escape(g) for g in self.study.groups)
-        if step != "release" and re.search(rf"\d|\b(?:{groups})\b", reason, re.I):
-            errors.append(("LEAK", "Remove group names and numbers from the reason."))
+        if self.blind:
+            words = "|".join(map(re.escape, self.study.groups + _NUMBERS))
+            for name, text in (("--reason", reason), ("--seen", seen)):
+                if any(map(str.isdigit, text)) or re.search(rf"(?<!\w)(?:{words})(?!\w)", text, re.I):
+                    errors.append(("LEAK", f"Remove group names and numbers from {name}."))
         try:
             _scan("reason", reason.encode())
             _scan("seen", seen.encode())
-            _scan("remote", remote.encode())
+            _scan("remote", remote.encode(), remote=True)
             for name, data in self._payload(step, number).items():
                 _scan(name, data)
             # Only extend a history checked by us, including any delayed commits.

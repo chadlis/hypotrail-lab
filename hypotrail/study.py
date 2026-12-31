@@ -124,6 +124,13 @@ class State:
         raw["runs"] = [Run(**r) for r in raw["runs"]]
         return cls(closed, **raw)
 
+    def blind(self) -> bool:
+        calls = self.closed / "calls.jsonl"
+        if not self.runs or self.runs[-1].final or not calls.exists():
+            return False
+        with calls.open() as file:
+            return any(json.loads(line)["run"] == self.runs[-1].number for line in file)
+
     def records(self) -> list["Record"]:
         return [Record(**r) for r in rows(self.closed / "records.jsonl") if r["run"] == self.runs[-1].number]
 
