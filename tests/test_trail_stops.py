@@ -131,3 +131,28 @@ def test_finish_after_kill(tmp_path: Path, snapshots: Path, step: str, point: st
     assert t.log("ledger")[-1]["spent"] == 0.00102
     assert t.public()["result"] == "not_found"
     assert (t.work / "public/table.csv").read_bytes() == (trail / "table.csv").read_bytes()
+
+
+def test_retry_new_run_after_its_end_was_pushed(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    t.start()
+    copies = tmp_path / "copies.py"
+    copies.write_text("""
+from tests.fake import reply as normal
+
+def reply(call, attempt):
+    return normal(call, attempt) | {"answer_id": "same"}
+""")
+    t.cli("run", "--provider", f"fake:{copies}")
+    t.measure("COPIES")
+    args = ("run", "--new-run", "--reason", "duplicate calls", "--provider", t.provider)
+    cmd = t.command(*args)
+    cmd[2:3] = ["tests.test_trail_stops", "end", "push"]
+    assert subprocess.run(cmd, capture_output=True).returncode == -signal.SIGKILL
+    calls = t.log("calls")
+    pushed = git(t.remote, "rev-parse", "HEAD")
+    t.cli(*args)
+    assert t.log("calls") == calls
+    assert git(t.work / "trail", "rev-parse", "HEAD") == pushed
+    t.cli(*args, expect="NO_RUN_LEFT")

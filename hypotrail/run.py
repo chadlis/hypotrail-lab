@@ -70,6 +70,9 @@ def new_run_problems(study: Study, state: State) -> list[tuple[str, str]]:
 def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
               reason: str, stop_after: int | None) -> tuple[str, str, Json]:
     previous = state.runs[-1] if state.runs else None
+    # Retrying the same --new-run resumes the number already assigned to it.
+    if new and previous and previous.number > 1 and not previous.finished and previous.reason == reason:
+        new = False
     problems = []
     if not trail.arrived(len(state.freezes)):
         problems.append(("NOT_PUSHED", "The remote does not have this freeze."))
