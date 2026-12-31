@@ -71,3 +71,55 @@ def test_new_frozen_words_during_a_run(tmp_path: Path, channel: str) -> None:
     cases.write_text(json.dumps(known))
     t.add_choice_case("12", None)
     t.revise("correct punctuation")
+
+
+@pytest.mark.parametrize("kind", ["instruction", "split", "json"])
+def test_correct_frozen_text_without_adding_counts(tmp_path: Path, kind: str) -> None:
+    t = Trial(tmp_path)
+    original = "Read one note in 12 words."
+    if kind == "split":
+        original = "Read one note.\nUse 12 words."
+    if kind != "json":
+        path = t.study / t.plan["instructions"]["sorter"]
+        with path.open("a") as file:
+            file.write("\n" + original)
+    else:
+        path = t.study / t.plan["known_cases"]
+        t.add_choice_case(original, None)
+    t.start()
+    t.run("--stop-after", "1", expect="STOPPED")
+    revised = "Use 12 words to read ONE note."
+    template = path.read_text()
+    path.write_text(template.replace(original, revised))
+    t.revise("correct wording")
+
+    for extra in ("note", "one", "12", "plain", "two", "21"):
+        path.write_text(template.replace(original, f"{revised} {extra}"))
+        t.cli("check")
+        head = git(t.remote, "rev-parse", "HEAD")
+        t.cli("freeze", "--remote", str(t.remote), "--reason", "typo", "--seen", "nothing", expect="LEAK")
+        assert git(t.remote, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.parametrize("change", ["plain-20", "helper_note_twenty", "count", "remove"])
+def test_new_path_and_earlier_study_during_a_run(tmp_path: Path, change: str) -> None:
+    t = Trial(tmp_path)
+    sorter = t.study / t.plan["instructions"]["sorter"]
+    sorter.write_text("Read {message} using {rule}.")
+    t.start()
+    t.run("--stop-after", "1", expect="STOPPED")
+    if change == "count":
+        t.plan["earlier_study"]["plain"][0] += 1
+    elif change == "remove":
+        t.plan["earlier_study"] = None
+    else:
+        path = f"texts/{change}.txt"
+        sorter.rename(t.study / path)
+        t.plan["instructions"]["sorter"] = path
+    t.save()
+    t.cli("check")
+    head = git(t.remote, "rev-parse", "HEAD")
+    message = t.cli("freeze", "--remote", str(t.remote), "--reason", "typo", "--seen", "nothing",
+                    expect="LEAK")["message"]
+    assert "plain-20" not in message and "note_twenty" not in message
+    assert git(t.remote, "rev-parse", "HEAD") == head

@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,7 +18,7 @@ _FILE_FIELDS = {
     "looks.simulation.script", "looks.simulation.result",
 }
 _NUMBER = re.compile(
-    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
+    r"\d+|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|"
     r"ninety|hundred|thousand|million|billion|trillion)\b", re.I,
 )
@@ -53,21 +54,29 @@ def _pieces(name: str, data: bytes) -> Counter[str]:
 
 
 def check_blind(study: Study, reason: str, seen: str, previous: Path | None) -> None:
-    group = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, study.groups)) + ")", re.I)
+    groups = sorted(study.groups, key=len, reverse=True)
+    group = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, groups)) + ")", re.I)
 
-    def number(text: str) -> bool:
-        return any(map(str.isdigit, text)) or bool(_NUMBER.search(text))
+    def terms(text: str, *, both: bool = False) -> list[str]:
+        names = group.findall(text)
+        numbers = _NUMBER.findall(unicodedata.normalize("NFKC", text))
+        if both and not (names and numbers):
+            return []
+        return [word.casefold() for word in names + numbers]
 
     def check(field: str, text: str) -> None:
-        if group.search(text) or number(text):
+        if terms(text):
             raise Refusal("LEAK", f"Remove group names and numbers from {field}.")
 
     check("--reason", reason)
     check("--seen", seen)
     if previous is None:
         return
+    plan = json.loads((previous / "plan.json").read_bytes())
+    if study.plan["earlier_study"] != plan["earlier_study"]:
+        raise Refusal("LEAK", "Keep plan.json earlier_study unchanged until the final report.")
     # Reordering a list adds no text. A second occurrence still counts as new.
-    old = Counter(_strings(json.loads((previous / "plan.json").read_bytes())))
+    old = Counter(_strings(plan))
     for field, text in Counter(_strings(study.plan)) - old:
         if field in _FILE_FIELDS or field == "choice_pattern" or re.fullmatch(r"models\.[^.]+\.model", field):
             continue
@@ -78,10 +87,13 @@ def check_blind(study: Study, reason: str, seen: str, previous: Path | None) -> 
         before = path.read_bytes() if path.is_file() else None
         if name == "plan.json" or data == before:
             continue
-        added = _pieces(name, data)
-        if before is not None:
-            added -= _pieces(name, before)
-        if any(group.search(text) and number(text) for text in added):
+        if before is None and (terms(name, both=True) or terms(name.replace("_", " "), both=True)):
+            raise Refusal("LEAK", "Remove group counts from the new file path.")
+        prior = _pieces(name, before) if before is not None else Counter()
+        current = _pieces(name, data)
+        # Only removed pieces of this file can account for terms in a correction.
+        removed = Counter(word for text in (prior - current).elements() for word in terms(text))
+        if any(Counter(terms(text, both=True)) - removed for text in current - prior):
             scan(name, b"")
             raise Refusal("LEAK", f"Remove group counts from {name}.")
 
