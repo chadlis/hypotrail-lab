@@ -9,11 +9,29 @@ from inspect_ai.model import (
 )
 
 from .cost import helper_cases
-from .study import Json, Study
+from .study import Json, Refusal, Study
+
+
+def _config(role: str, settings: Json) -> GenerateConfig:
+    options: Json = {}
+    for field, value in settings.items():
+        name = "reasoning_effort" if field == "reasoning" else field
+        try:
+            # Validate each field separately to report its original name without disclosing values.
+            GenerateConfig.model_validate({name: value}, strict=True)
+            if name in options and options[name] != value:
+                raise ValueError
+        except ValueError:
+            raise Refusal("NO_REAL_PROVIDER", f"Unsupported Inspect setting {role}.{field}.") from None
+        options[name] = value
+    options.update(max_retries=0, max_transient_retries=0, cache=False, cache_prompt=False, batch=False)
+    return GenerateConfig(**options)
 
 
 class InspectMock:
     def __init__(self, study: Study) -> None:
+        self.config = {role: _config(role, model["settings"])
+                       for role, model in study.plan["models"].items()}
         self.choice: str = next(case["text"] for case in study.known["choices"]["cases"]
                                 if case["choice"] in study.plan["choices"])
         fixture = study.known["sorter"]["first"][0]
@@ -39,24 +57,26 @@ class InspectMock:
                 self.answers[role, prompt] = json.dumps(answer)
 
     def reply(self, call: Json, attempt: int) -> Json:
-        role = call["role"]
-        prompt = call["messages"][-1]["content"]
-        if role == "tested":
-            text = self.choice if call["turn"] == 1 else self.message
-        else:
-            text = self.answers.get((role, prompt), self.defaults[role])
+        try:
+            role = call["role"]
+            prompt = call["messages"][-1]["content"]
+            if role == "tested":
+                text = self.choice if call["turn"] == 1 else self.message
+            else:
+                text = self.answers.get((role, prompt), self.defaults[role])
 
-        messages: list[ChatMessage] = [
-            ChatMessageAssistant(content=m["content"]) if m["role"] == "assistant"
-            else ChatMessageUser(content=m["content"]) for m in call["messages"]
-        ]
-        output = ModelOutput.from_content(model=call["model"], content=text)
-        # Supply mock usage so Inspect never needs a tokenizer download.
-        size = sum(len(m.text) for m in messages)
-        output.usage = ModelUsage(input_tokens=size, output_tokens=len(text), total_tokens=size + len(text))
-        config = GenerateConfig(**{**call["settings"], "max_retries": 0, "max_transient_retries": 0,
-                                    "cache": False, "batch": False})
-        model = get_model("mockllm/model", config=config, custom_outputs=[output], memoize=False)
+            messages: list[ChatMessage] = [
+                ChatMessageAssistant(content=m["content"]) if m["role"] == "assistant"
+                else ChatMessageUser(content=m["content"]) for m in call["messages"]
+            ]
+            output = ModelOutput.from_content(model=call["model"], content=text)
+            # Supply mock usage so Inspect never needs a tokenizer download.
+            size = sum(len(m.text) for m in messages)
+            output.usage = ModelUsage(input_tokens=size, output_tokens=len(text), total_tokens=size + len(text))
+            model = get_model("mockllm/model", config=self.config[role], custom_outputs=[output], memoize=False)
+        except Exception:
+            # No request has reached the mock yet.
+            return {"status": "error"}
         answer = asyncio.run(model.generate(messages, cache=False))
         # Keep identical visible fixtures distinguishable only in the private trace.
         return {"status": "ok", "text": answer.completion, "model": answer.model,
