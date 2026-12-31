@@ -2,6 +2,7 @@ import argparse
 import json
 import secrets
 from pathlib import Path
+from typing import NoReturn
 
 from .cost import estimate
 from .labels import label
@@ -88,14 +89,20 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
         return measure(study, state, trail, args.provider)
     if args.command == "label":
         return label(study, state, trail, args.show, args.number, args.value, args.doubt)
-    if args.command == "report":
-        return report(study, state, trail, args.final, args.release, args.reason, args.second)
-    raise Refusal("NOT_BUILT", "Unknown command.")
+    return report(study, state, trail, args.final, args.release, args.reason, args.second)
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        # The parser's own error may include a private argument value.
+        if message.partition(":")[0].endswith("--number"):
+            raise Refusal("WRONG_NUMBER", "Give an integer after --number.")
+        raise Refusal("BAD_ARGUMENT", "Check the command and options with --help.")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="python -m hypotrail")
-    parser.add_argument("command")
+    parser = Parser(prog="python -m hypotrail", allow_abbrev=False)
+    parser.add_argument("command", choices=("check", "freeze", "run", "measure", "label", "report"))
     parser.add_argument("--study", required=True, type=Path)
     parser.add_argument("--work", required=True, type=Path)
     parser.add_argument("--remote", default="")
@@ -114,9 +121,8 @@ def main() -> int:
     mode.add_argument("--final", action="store_true")
     mode.add_argument("--release", action="store_true")
     parser.add_argument("--second", type=Path)
-    args = parser.parse_args()
     try:
-        code, message, data = execute(args)
+        code, message, data = execute(parser.parse_args())
         status = 4 if code == "STOPPED" else 0
     except Refusal as error:
         code, message, data = error.code, str(error), {}
