@@ -135,6 +135,8 @@ def _missing_settings(plan: Json) -> str:
         return "prediction or study details"
     if "checked_against_authors_data" not in plan["texts"]:
         return "text check"
+    if any(role not in ROLES for pair in plan.get("must_differ", []) for role in pair):
+        return "roles in must_differ"
     ceiling = plan["money"]["ceiling"]
     if ceiling is not None and not _number(ceiling):
         return "ceiling"
@@ -191,9 +193,12 @@ def _unknown(study: Study) -> list[str]:
                     visit(path, value)
 
     visit("", study.plan)
+    remaining = CHECKS.copy()
     for check in study.plan["checks"]:
-        if check.get("name") and check["name"] not in CHECKS:
-            unknown.append(check["name"])
+        name = check.get("name")
+        if name and name not in remaining:
+            unknown.append(name)
+        remaining.discard(name)
     return unknown
 
 
@@ -264,16 +269,6 @@ def _complete_limits(study: Study) -> bool:
             and study.plan["hand_labels"]["again"] <= readable * len(study.groups))
 
 
-def _forbidden(comparison: Json, study: Study) -> bool:
-    return (
-        comparison["status"] not in ("confirmatory", "planned", "exploratory")
-        or not comparison.get("planned")
-        or comparison.get("runs") != "same"
-        or {comparison["x"], comparison["y"]} != set(study.groups)
-        or comparison["question"] not in {q["name"] for q in study.plan["questions"]}
-    )
-
-
 def _cases_pass(study: Study) -> bool:
     try:
         return study.plan.get("choice_pattern") is None or bool(study.functions.cases(study))
@@ -338,6 +333,8 @@ def _check_results(plan: Json, answers: set[str], helper_texts: set[str]) -> lis
 def validate(study: Study) -> list[tuple[str, str]]:
     plan = study.plan
     problems: list[tuple[str, str]] = []
+    if any(len(plan.get(key, [])) > 1 for key in ("questions", "comparisons")):
+        return [("NOT_BUILT", "Only one question and one comparison are supported.")]
     if unknown := _unknown(study):
         return [("NOT_BUILT", "Unsupported fields or checks include " + ", ".join(unknown))]
     if missing := _missing(study):
@@ -376,11 +373,12 @@ def validate(study: Study) -> list[tuple[str, str]]:
     elif simulation["worst_rate"] > looks["accepted_rate"]:
         problems.append(("RATE_TOO_HIGH", "Simulation exceeds accepted rate"))
 
-    comparisons = plan.get("comparisons") or []
-    if not comparisons or any(_forbidden(c, study) for c in comparisons):
+    comparison = (plan.get("comparisons") or [{}])[0]
+    if (comparison.get("status") not in ("confirmatory", "planned", "exploratory")
+            or not comparison.get("planned") or comparison.get("runs") != "same"
+            or {comparison["x"], comparison["y"]} != set(study.groups)
+            or comparison["question"] not in {q["name"] for q in plan["questions"]}):
         problems.append(("FORBIDDEN_COMPARISON", "Invalid comparison"))
-    if sum(c.get("status") == "confirmatory" for c in comparisons) > 1:
-        problems.append(("TWO_FIRM_COMPARISONS", "Only one confirmatory comparison is allowed"))
     release = study.stage.get("release") or {}
     if not all(_text(release.get(group)) for group in study.groups):
         problems.append(("NO_RELEASE_DATE", "Each group needs a release condition"))

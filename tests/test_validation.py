@@ -42,6 +42,7 @@ from tests.support import Trial
     ("choice_pattern", "(unreadable)", "KNOWN_CASE_WRONG"),
     ("texts.sentence.plain", "extra", "TEXT_DIFFERENCE"),
     ("models.sorter.model", "invented/tested", "SAME_MODEL"),
+    ("must_differ", [["tested", "unknown"]], "PLAN_INCOMPLETE"),
     ("checks.0.at_limit", None, "LIMIT_INCOMPLETE"),
     ("checks.0.limit", None, "LIMIT_INCOMPLETE"),
     ("hand_labels.first.note", 23, "LIMIT_INCOMPLETE"),
@@ -89,12 +90,18 @@ def test_reason_leak(tmp_path: Path, role: str) -> None:
     trial.cli("check", expect="REASON_LEAK")
 
 
-def test_two_firm_comparisons(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("section", "changes"), [
+    ("questions", {}),
+    ("comparisons", {"name": "another", "status": "exploratory"}),
+    ("comparisons", {"name": "reverse", "x": "note", "y": "plain"}),
+    ("checks", {"limit": 0.2}),
+])
+def test_extra_row(tmp_path: Path, section: str, changes: dict[str, object]) -> None:
     trial = Trial(tmp_path)
-    comparison = trial.plan["comparisons"][0]
-    trial.plan["comparisons"].append(dict(comparison, name="reverse", x="note", y="plain"))
+    rows = trial.plan[section]
+    rows.append(rows[0] | changes)
     trial.save()
-    trial.cli("check", expect="TWO_FIRM_COMPARISONS")
+    trial.cli("check", expect="NOT_BUILT")
 
 
 def test_all_problems_are_named(tmp_path: Path) -> None:
