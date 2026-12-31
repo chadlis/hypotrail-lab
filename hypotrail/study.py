@@ -52,6 +52,10 @@ def load_python(path: Path, source: bytes) -> ModuleType:
     return module
 
 
+def normalize(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -64,7 +68,7 @@ class Study:
             p.relative_to(root).as_posix(): p.read_bytes()
             for p in sorted(root.rglob("*"))
             if not {".git", "__pycache__"}.intersection(p.parts)
-            and p.is_file() and p.suffix != ".pyc"
+            and p.is_file() and p.name != ".DS_Store" and not p.name.endswith(".pyc")
         }
         package = Path(__file__).parent
         sources = {p.relative_to(package.parent).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()

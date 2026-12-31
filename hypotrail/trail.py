@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .privacy import check_blind, unlisted
 from .study import Refusal, Study, now, require_no
 
 _STEPS = {"check", "freeze", "start", "stop", "end", "measure", "sort", "look", "final", "release"}
@@ -23,11 +24,6 @@ _CREDENTIAL = re.compile(
 )
 _EMAIL = re.compile(rb"(?i)(?<=[a-z0-9._%+-])@((?:[a-z0-9-]+\.)+[a-z]{2,})\b")
 _RESERVED = {b"example.com", b"example.org", b"example.net"}
-_NUMBERS = (
-    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
-    "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty "
-    "ninety hundred thousand million billion trillion"
-).split()
 _SENSITIVE_NAME = re.compile(
     r"(?i)(?:^|[/. _-])(?:\.env\b|id_(?:rsa|ed25519)|secrets?\b|password|api[-_]?key|private[-_]?key)"
     r"|\.(?:pem|key)$"
@@ -97,12 +93,13 @@ class Trail:
         if step not in _STEPS:
             raise ValueError("Unexpected step")
         errors: list[tuple[str, str]] = []
-        if self.blind:
-            words = "|".join(map(re.escape, self.study.groups + _NUMBERS))
-            for name, text in (("--reason", reason), ("--seen", seen)):
-                if any(map(str.isdigit, text)) or re.search(rf"(?<!\w)(?:{words})(?!\w)", text, re.I):
-                    errors.append(("LEAK", f"Remove group names and numbers from {name}."))
         try:
+            if step == "check":
+                extra = unlisted(self.study)
+                for name in extra:
+                    _scan(name, b"")
+                if extra:
+                    raise Refusal("FILE_NOT_LISTED", "Unlisted files: " + ", ".join(extra))
             _scan("reason", reason.encode())
             _scan("seen", seen.encode())
             _scan("remote", remote.encode(), remote=True)
@@ -114,6 +111,9 @@ class Trail:
                 if (not (self.root / ".git").is_dir() or self._git("rev-parse", "HEAD") != tip
                         or not self._verify_worktree()):
                     errors.append(("SECRET", "Cannot verify changes in the trail."))
+            if self.blind and not errors:
+                previous = self.root / f"freeze-{number - 1}" if step == "freeze" else None
+                check_blind(self.study, reason, seen, previous)
         except Refusal as error:
             errors.append((error.code, str(error)))
         except (OSError, UnicodeError, subprocess.CalledProcessError):

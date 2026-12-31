@@ -42,6 +42,11 @@ study report --final --second tests/second.py
 cat "$demo/work/public/report.md"
 ```
 
+Keep only `plan.json`, `functions.py` and the files named by the plan in the
+study folder. Hypotrail ignores `.git`, `__pycache__`, `*.pyc` and `.DS_Store`.
+Study functions can import the standard library and `hypotrail`. Dynamic
+imports with `importlib` or `__import__` are refused.
+
 A freeze records the study, the Python version and the hashes of Hypotrail’s
 Python files. After a change, check and freeze again. For a choice reader
 fix, keep the old cases and add a case the old reader gets wrong. Run and

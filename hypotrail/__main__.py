@@ -165,8 +165,11 @@ def main() -> int:
     with ExitStack() as stack:
         try:
             args = parser.parse_args()
-            args.work.mkdir(parents=True, exist_ok=True)
-            directory = os.open(args.work, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                args.work.mkdir(parents=True, exist_ok=True)
+                directory = os.open(args.work, os.O_RDONLY | os.O_DIRECTORY)
+            except OSError:
+                raise Refusal("BAD_ARGUMENT", "Give a usable directory for --work.") from None
             stack.callback(os.close, directory)
             try:
                 fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)

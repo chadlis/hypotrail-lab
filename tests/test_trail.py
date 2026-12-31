@@ -52,6 +52,10 @@ def test_freeze_preserves_history(tmp_path: Path) -> None:
 ])
 def test_secret_in_study(tmp_path: Path, name: str, text: str) -> None:
     trial = Trial(tmp_path)
+    simulation = trial.plan["looks"]["simulation"]
+    (trial.study / simulation["result"]).rename(trial.study / name)
+    simulation["result"] = name
+    trial.save()
     (trial.study / name).write_text(text)
     trial.cli("check")
     response = trial.freeze(expect="SECRET")
@@ -73,7 +77,7 @@ def test_private_reasons_and_unchecked_files_never_go_out(tmp_path: Path) -> Non
 def test_before_first_call_and_email_exceptions(tmp_path: Path) -> None:
     t = Trial(tmp_path)
     t.remote = t.remote.rename(tmp_path / "origin@lab.invalid")
-    (t.study / "extra.txt").write_text("a@example.com b@example.org c@EXAMPLE.NET")
+    (t.study / t.plan["looks"]["simulation"]["result"]).write_text("a@example.com b@example.org c@EXAMPLE.NET")
     t.cli("check")
     args = ("freeze", "--remote", str(t.remote), "--reason", "plain has 20", "--seen")
     message = t.cli(*args, "do-not-display@lab.invalid", expect="SECRET")["message"]

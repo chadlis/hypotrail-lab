@@ -29,3 +29,10 @@ def test_missing_required_option() -> None:
     result = subprocess.run([sys.executable, "-m", "hypotrail", "check"], text=True, capture_output=True)
     assert result.returncode == 3
     assert json.loads(result.stdout)["code"] == "BAD_ARGUMENT"
+
+
+def test_work_must_be_a_directory(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.work.write_text("keep")
+    t.cli("check", expect="BAD_ARGUMENT")
+    assert t.work.read_text() == "keep"
