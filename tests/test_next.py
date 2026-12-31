@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from tests.support import Trial
+from tests.support import Trial, git
 
 
 def where(t: Trial, step: str, owner: str, command: str | None,
@@ -36,6 +36,54 @@ def test_next_needs_no_work_folder(tmp_path: Path) -> None:
         (t.study / "plan.json").write_text(broken)
         assert "PLAN_INCOMPLETE" in str(where(t, "plan", "together", "check")["blocks"])
     assert not t.work.exists()
+
+
+def test_guided_example(tmp_path: Path) -> None:
+    t = Trial(tmp_path, guided=True)
+    t.small()
+    t.save()
+    t.cli("check")
+    ready = where(t, "read-scope", "author", "next --done read-scope --note ...")
+    assert ready["done"] == ["check"]
+    t.cli("next", "--show", "practice", expect="STEP_NOT_READY")
+    t.cli("next", "--done", "read-scope", "--note", "Reviewed the claim", expect="SAVED")
+    assert "read-scope" in where(t, "freeze", "together", "freeze")["done"]
+    t.freeze()
+    for left in (2, 1):
+        where(t, "practice", "author", "next --done practice --number ... --value ...", left)
+        shown = t.cli("next", "--show", "practice", expect="SHOWN")["data"]
+        t.cli("next", "--done", "practice", "--number", str(shown["number"]), "--value", "none", expect="SAVED")
+    where(t, "run", "together", "run")
+    t.run("--stop-after", "1", expect="STOPPED")
+    where(t, "run", "program", "run")
+    t.run()
+    where(t, "measure", "program", "measure")
+    t.measure()
+    head = git(t.remote, "rev-parse", "HEAD")
+    before = {p: p.stat().st_mtime_ns for p in t.work.rglob("*")}
+    where(t, "label", "author", "label", 4)
+    assert {p: p.stat().st_mtime_ns for p in t.work.rglob("*")} == before
+    assert git(t.remote, "rev-parse", "HEAD") == head
+    t.labels("red", 4)
+    where(t, "look", "program", "report --look")
+    t.report("--look", "SORT_MORE")
+    response = t.cli("next", expect="NEXT")
+    assert response["data"]["left"] == 6 and response["data"]["step"] == "label"
+    for hidden in ("plain", "note", "red", "blue", "disagreement", "sort_more"):
+        assert hidden not in json.dumps(response).lower()
+    t.labels("red", 6)
+    where(t, "look", "program", "report --look")
+    t.report("--look", "FINISHED")
+    where(t, "final-report", "program", "report --final")
+    t.report("--final")
+    where(t, "count-games", "author", "next --done count-games --value ...")
+    t.cli("next", "--done", "count-games", "--value", "4", expect="SAVED")
+    where(t, "release", "together", "report --release")
+    t.cli("report", "--release", "--reason", "Done")
+    done = where(t, "finished", "program", None)["done"]
+    assert done[-3:] == ["final-report", "count-games", "release"]
+    assert "count-games: the author's own number is the same as the report's." in (
+        t.work / "public/report.md").read_text()
 
 
 def test_next_rechecks_the_current_files_and_remote(tmp_path: Path) -> None:

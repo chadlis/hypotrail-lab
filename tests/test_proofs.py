@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +80,105 @@ def test_resume_requires_proof_for_a_changed_input(tmp_path: Path) -> None:
     assert t.log("calls") == calls
     t.cli(*done, expect="SAVED")
     t.run()
+
+
+def answer_examples(t: Trial) -> None:
+    show = ("next", "--show", "practice")
+    done = ("next", "--done", "practice", "--number")
+    t.cli(*done, "1", "--value", "yes", expect="WRONG_NUMBER")
+    for left in (2, 1):
+        shown = t.cli(*show, expect="SHOWN")["data"]
+        assert set(shown) == {"number", "text", "left"} and shown["left"] == left
+        assert t.cli(*show, expect="SHOWN")["data"] == shown
+        number = str(shown["number"])
+        if left == 2:
+            t.cli(*done, "-1", "--value", "yes", expect="WRONG_NUMBER")
+            t.cli(*done, number, "--value", "other", expect="VALUE_NOT_ALLOWED")
+            assert not t.log("proofs")
+        saved = t.cli(*done, number, "--value", "yes", expect="SAVED")["data"]
+        expected = "yes" if shown["text"] == "A" else "no"
+        assert saved["expected"] == expected and saved["reason"] == f"Reason for {shown['text']}"
+        if left == 2:
+            t.cli(*done, number, "--value", "no", expect="WRONG_NUMBER")
+            t.run(expect="STEP_MISSING")
+    t.cli(*show, expect="NOTHING_TO_SORT")
+    assert [r["value"] for r in t.log("proofs")] == ["yes", "yes"]
+
+
+def test_steps_block_each_command_and_publish_the_summary(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    cases = [dict(text=text, expected=value, reason=f"Reason for {text}")
+             for text, value in (("A", "yes"), ("B", "no"))]
+    (t.study / "practice.json").write_text(json.dumps(cases))
+    practice = dict(name="practice", do="Sort the examples.", before="run", files=["practice.json"],
+                    proof=dict(kind="examples", file="practice.json", values=["yes", "no"]))
+    gap = dict(name="gap", do="Calculate the lower gap.", before="report --release",
+               files=["plan:comparisons.0.x"], proof=dict(kind="value", field="gap_range.0", tolerance=0.125))
+    t.plan["by_hand"] = [practice, word("reader", "measure"), word("sample", "report --look"),
+                         word("summary", "report --final"), gap]
+    t.start()
+    t.cli("next", "--done", "gap", "--value", "1", expect="STEP_NOT_READY")
+    t.run(expect="STEP_MISSING")
+    answer_examples(t)
+    assert not t.log("calls") and not t.log("ledger")
+    t.run()
+    calls = t.log("calls")
+    head = git(t.remote, "rev-parse", "HEAD")
+    t.measure(expect="STEP_MISSING")
+    assert t.log("calls") == calls
+    reader = ("next", "--done", "reader", "--note")
+    t.cli(*reader, "Twelve wrong", expect="LEAK")
+    t.cli(*reader, "Read the parser", expect="SAVED")
+    assert git(t.remote, "rev-parse", "HEAD") == head
+    t.measure()
+    assert "Read the parser" in git(t.remote, "show", "HEAD:steps.jsonl").splitlines()[-1]
+    t.labels("red", 4)
+    t.report("--look", "STEP_MISSING")
+    t.cli("next", "--done", "sample", "--note", "Reviewed the draw", expect="SAVED")
+    t.report("--look", "SORT_MORE")
+    t.labels("blue", 1, "SHOWN")
+    t.labels("red", 5)
+    t.report("--look", "FINISHED")
+    t.report("--final", "STEP_MISSING")
+    public = t.work / "public"
+    assert not (public / "report.json").exists()
+    t.cli("next", "--done", "summary", "--note", "Reviewed the results", expect="SAVED")
+    t.report("--final")
+
+    steps = t.public()["by_hand"]
+    assert [s["name"] for s in steps] == ["practice", "reader", "sample", "summary"]
+    assert steps[0]["answers"] == 2 and steps[0]["as_expected"] == 1
+    text = (public / "report.md").read_text()
+    assert "practice: the author answered 2 examples before seeing the answers, 1 as expected." in text
+    assert "reader: the author said it was done, on " in text
+    check_release(t, steps)
+
+
+def check_release(t: Trial, steps: list[dict[str, Any]]) -> None:
+    public = t.work / "public"
+    calculate = ("next", "--done", "gap", "--value")
+    release = ("report", "--release", "--reason", "Sorting ended")
+    t.cli(*release, expect="STEP_MISSING")
+    # One wrong hand label among four games in its group. The other group has none.
+    key = t.log("labels")[4]["record_id"]
+    group = next(r["group"] for r in t.log("records") if r["record_id"] == key)
+    lower = 0.25 if group == "plain" else -0.25
+    assert "0.25" not in t.cli(*calculate, "1", expect="VALUE_DIFFERS")["message"]
+    t.cli(*release, expect="STEP_MISSING")
+    assert not (public / "by_hand.json").exists()
+    t.cli(*calculate, str(lower + 0.125), expect="SAVED")
+    t.cli(*release)
+    released = json.loads((public / "by_hand.json").read_text())
+    assert released == json.loads(git(t.remote, "show", "HEAD:by_hand.json"))
+    assert released[:-1] == steps
+    assert released[-1]["name"] == "gap" and released[-1]["tries"] == 2
+    assert all({"name", "kind", "time"} <= s.keys() for s in released)
+    proofs = t.log("proofs")
+    assert [r["seq"] for r in proofs] == list(range(1, 8))
+    assert all(datetime.fromisoformat(r["time"]).utcoffset() == timedelta(0) for r in proofs)
+    assert all(r["fingerprints"] for r in proofs)
+    assert [float(r["value"]) for r in proofs if r["kind"] == "value"] == [1, lower + 0.125]
 
 
 def test_changed_practice_reopens_without_losing_answers(tmp_path: Path) -> None:
