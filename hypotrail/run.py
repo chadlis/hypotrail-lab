@@ -98,7 +98,8 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
         state.save()
     for game in missing:
         append(state.closed / "records.jsonl", asdict(game))
-    trail.record("start", reason=reason)
+    if remaining:
+        trail.record("start", reason=reason)
     calls.ledger.reserve(known)
     pending = False
     for played, game in enumerate(remaining):
@@ -113,7 +114,7 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
             pending = True
     if pending:
         raise Refusal("PENDING", "Some requests need a lookup before the run can end.")
+    trail.record("end")
     state.runs[-1].finished = True
     state.save()
-    trail.record("end")
     return "DONE", "Run finished.", {}

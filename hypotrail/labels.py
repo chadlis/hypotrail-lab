@@ -144,6 +144,16 @@ class Labels:
 def label(study: Study, state: State, trail: Trail, show: bool, number: int | None,
           value: str | None, doubt: bool) -> tuple[str, str, Json]:
     labels = Labels(state)
+    if labels.saved:
+        last = max(labels.saved.values(), key=lambda row: row["seq"])
+        if not labels.waiting or labels.waiting[0].phase != last["pass"]:
+            trail.preflight("sort")
+            missed = not trail.recorded(labels.path)
+            if missed:
+                trail.record("sort")
+            if ((missed or trail.interrupted == "sort") and number == last["number"]
+                    and value == last["value"] and doubt == last["doubt"]):
+                return "SAVED", "Label saved.", {}
     results = state.results()
     values = [r["value"] for r in study.results]
     while labels.waiting:
