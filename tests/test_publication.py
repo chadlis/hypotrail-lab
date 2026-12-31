@@ -69,8 +69,10 @@ def test_retry_delayed_release(tmp_path: Path) -> None:
     assert delayed["data"]["arrived"] is False
     assert "did not arrive" in delayed["message"]
     assert "calls.jsonl" not in git(offline, "ls-tree", "--name-only", "HEAD")
+    commit = git(t.work / "trail", "rev-parse", "HEAD")
     offline.rename(t.remote)
     assert t.cli(*args)["data"]["arrived"] is True
+    assert git(t.remote, "rev-parse", "HEAD") == commit
     assert git(t.remote, "rev-parse", "HEAD") == git(t.work / "trail", "rev-parse", "HEAD")
     assert git(t.remote, "show", "HEAD:calls.jsonl") == (t.work / "closed/calls.jsonl").read_text().strip()
 

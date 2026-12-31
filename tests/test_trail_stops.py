@@ -156,3 +156,46 @@ def reply(call, attempt):
     assert t.log("calls") == calls
     assert git(t.work / "trail", "rev-parse", "HEAD") == pushed
     t.cli(*args, expect="NO_RUN_LEFT")
+
+
+@pytest.mark.parametrize("step", ["measure", "sort"])
+def test_label_offline_after_stop_before_push(tmp_path: Path, step: str) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    t.start()
+    t.run()
+    if step == "sort":
+        t.measure()
+        cmd = t.command("label")
+    else:
+        cmd = t.command("measure", "--provider", t.provider)
+    cmd[2:3] = ["tests.test_trail_stops", step, "note"]
+    killed = subprocess.run(cmd, input="red\n" * 4, text=True, capture_output=True)
+    assert killed.returncode == -signal.SIGKILL
+    offline = t.remote.rename(tmp_path / "offline.git")
+    t.cli("label", "--show", expect="SHOWN" if step == "measure" else "NOTHING_TO_SORT")
+    assert (t.work / "closed/delayed").exists()
+    offline.rename(t.remote)
+    if step == "measure":
+        t.labels("red", 4)
+    t.report("--look", "SORT_MORE")
+    steps = git(t.remote, "show", "HEAD:steps.jsonl").splitlines()
+    assert [json.loads(row)["step"] for row in steps][-3:] == ["measure", "sort", "look"]
+    assert git(t.work / "trail", "rev-parse", "HEAD") == git(t.remote, "rev-parse", "HEAD")
+    assert not (t.work / "closed/delayed").exists()
+
+
+def test_retry_interrupted_measure_once(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    t.start()
+    t.run()
+    cmd = t.command("measure", "--provider", t.provider)
+    cmd[2:3] = ["tests.test_trail_stops", "measure", "note"]
+    assert subprocess.run(cmd, capture_output=True).returncode == -signal.SIGKILL
+    results = t.log("results")
+    t.measure()
+    assert t.log("results") == results
+    steps = git(t.remote, "show", "HEAD:steps.jsonl").splitlines()
+    assert [json.loads(row)["step"] for row in steps][-2:] == ["end", "measure"]
+    assert git(t.remote, "rev-parse", "HEAD") == git(t.work / "trail", "rev-parse", "HEAD")

@@ -142,6 +142,10 @@ def measure(study: Study, state: State, trail: Trail, name: str) -> tuple[str, s
         raise Refusal("RUN_NOT_FINISHED", "Finish the run first.")
     run = state.runs[-1]
     trail.preflight("measure")
+    if run.measured and trail.interrupted == "measure":
+        # The results and sample were saved before the interrupted trail commit.
+        trail.record("measure")
+        return "DONE", "Messages measured.", {}
     calls = Calls(study, state, provider(name, study))
     calls.recover()
     games = state.records()
