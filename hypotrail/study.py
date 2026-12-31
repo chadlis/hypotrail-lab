@@ -57,6 +57,15 @@ class Study:
     def text(self, path: str) -> str:
         return self.files[path].decode()
 
+    @property
+    def results(self) -> list[Json]:
+        question = self.plan["comparisons"][0]["question"]
+        values: list[Json] = next(q["results"] for q in self.plan["questions"] if q["name"] == question)
+        return values
+
+    def limit(self, name: str) -> float:
+        return float(next(c["limit"] for c in self.plan["checks"] if c["name"] == name))
+
     def fingerprints(self) -> dict[str, str]:
         return {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()}
 
@@ -85,7 +94,9 @@ class Run:
     failure: str = ""
     exploratory: bool = False
     decision: str = ""
+    look: int = 0
     final: bool = False
+    helper_failures: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -137,3 +148,56 @@ class Record:
     group: str
     repeat: int
     order: int
+
+
+@dataclass(frozen=True)
+class Sorting:
+    shown: str
+    blind: bool
+    value: str | None = None
+    failed: bool = False
+
+
+@dataclass
+class Result:
+    record_id: str
+    run: int
+    status: str
+    lost_reason: str | None
+    chosen: str | None
+    shown: str = ""
+    blind: bool = False
+    marks_hidden: bool = False
+    model_value: str | None = None
+    model_failed: bool = False
+
+
+@dataclass
+class Counts:
+    planned: int
+    readable: int
+    lost: int
+    lost_reasons: dict[str, int]
+    cut: int
+    model_wrong: int = 0
+    model_hints: int = 0
+    model_failed: int = 0
+    not_blind: int = 0
+    with_mark: int = 0
+    hand_checked: int = 0
+    added: int = 0
+    missed: int = 0
+    hand_wrong: int = 0
+    doubts: int = 0
+    again_changed: int = 0
+
+
+@dataclass(frozen=True)
+class Decision:
+    look: int
+    decision: str
+    low: float
+    high: float
+    gap_range: list[float]
+    disagreements: int
+    probability_of_a_drop: dict[str, list[float]]

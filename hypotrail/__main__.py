@@ -4,6 +4,9 @@ import secrets
 from pathlib import Path
 
 from .cost import estimate
+from .labels import label
+from .measure import measure
+from .report import report
 from .run import run_games
 from .study import Freeze, Json, Refusal, State, Study, require_no
 from .trail import Trail
@@ -73,6 +76,12 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
         return freeze(args, study, state, trail)
     if args.command == "run":
         return run_games(study, state, trail, args.provider, args.new_run, args.reason, args.stop_after)
+    if args.command == "measure":
+        return measure(study, state, trail, args.provider)
+    if args.command == "label":
+        return label(study, state, trail, args.show, args.number, args.value, args.doubt)
+    if args.command == "report":
+        return report(study, state, trail, args.final, args.release, args.reason, args.second)
     raise Refusal("NOT_BUILT", "Unknown command.")
 
 
@@ -88,6 +97,15 @@ def main() -> int:
     parser.add_argument("--provider", default="")
     parser.add_argument("--stop-after", type=int)
     parser.add_argument("--new-run", action="store_true")
+    parser.add_argument("--show", action="store_true")
+    parser.add_argument("--number", type=int)
+    parser.add_argument("--value")
+    parser.add_argument("--doubt", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--look", action="store_true")
+    mode.add_argument("--final", action="store_true")
+    mode.add_argument("--release", action="store_true")
+    parser.add_argument("--second", type=Path)
     args = parser.parse_args()
     try:
         code, message, data = execute(args)

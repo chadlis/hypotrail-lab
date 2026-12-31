@@ -48,3 +48,22 @@ class Trial:
 
     def run(self, *args: str, expect: str = "DONE") -> None:
         self.cli("run", "--provider", self.provider, *args, expect=expect)
+
+    def measure(self, expect: str = "DONE") -> None:
+        self.cli("measure", "--provider", self.provider, expect=expect)
+
+    def revise(self, reason: str) -> None:
+        self.save()
+        self.cli("check")
+        self.cli("freeze", "--remote", str(self.remote), "--seen", "earlier games",
+                 "--reason", reason, "--seed", "27")
+
+    def labels(self, value: str, count: int, expect: str = "NOTHING_TO_SORT") -> None:
+        self.cli("label", stdin=(value + "\n") * count, expect=expect)
+
+    def report(self, mode: str, expect: str = "DONE") -> None:
+        self.cli("report", mode, "--second", "tests/second.py", expect=expect)
+
+    def public(self) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads((self.work / "public" / "report.json").read_text())
+        return data
