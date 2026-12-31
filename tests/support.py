@@ -11,13 +11,18 @@ def git(repo: Path, *args: str) -> str:
 
 
 class Trial:
-    def __init__(self, base: Path) -> None:
+    def __init__(self, base: Path, *, guided: bool = False) -> None:
         self.study = base / "study"
         self.work = base / "work"
         self.remote = base / "remote.git"
         self.provider = "fake:tests/fake.py"
         shutil.copytree(Path("studies/example"), self.study)
         self.plan: dict[str, Any] = json.loads((self.study / "plan.json").read_text())
+        if not guided:
+            self.plan.update(method="none", preparation=[], by_hand=[])
+            for name in ("practice.json", "requirements.json"):
+                (self.study / name).unlink()
+            self.save()
         subprocess.run(["git", "init", "--bare", "-q", self.remote], check=True)
 
     def small(self) -> None:

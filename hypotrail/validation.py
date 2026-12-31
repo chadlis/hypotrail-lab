@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import TypeGuard
 
 from .cost import exchange, helper_cases
+from .fields import exists, numeric_field, read_list
 from .study import Json, Study, normalize
 
 HELPERS = ("namer", "checker", "sorter")
@@ -17,7 +18,12 @@ FIELDS = {
     "": ("name method question contradicted_by prediction already_seen stages texts choices "
          "choice_pattern answer_key models must_differ instructions known_cases hiding questions "
          "if_a_helper_fails checks copies comparisons hand_labels looks priors explanations "
-         "sentences money publication earlier_study"),
+         "sentences money publication earlier_study cases_of_the_sentence concepts preparation by_hand"),
+    "cases_of_the_sentence": "scope text",
+    "concepts": "word meaning source rival rejected none",
+    "concepts.rejected": "meaning reason",
+    "method": "name asks_for",
+    "preparation": "item where none",
     "prediction": "text date",
     "stages": "name groups layouts repeats max_new_runs release early_release_reason",
     "texts": "step1 step2 layouts sentence checked_against_authors_data",
@@ -31,7 +37,7 @@ FIELDS = {
     "checks": "name limit at_limit count_from out_of groups if_fails",
     "copies": "same_answer_id same_full_text_if_longer_than",
     "comparisons": "name x y question status planned runs",
-    "hand_labels": "first second again again_only_if",
+    "hand_labels": "first second again again_only_if few_yes",
     "looks": "number z accepted_rate simulation",
     "looks.simulation": "script result worst_rate",
     "priors": "open sceptical",
@@ -75,8 +81,130 @@ def _text(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _words(value: object) -> bool:
+def _words(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(_text(word) for word in value)
+
+
+def _concepts(value: object) -> bool:
+    if isinstance(value, dict):
+        return set(value) == {"none"} and _text(value["none"])
+    if not isinstance(value, list) or not value:
+        return False
+    for concept in value:
+        if not isinstance(concept, dict) or "none" in concept:
+            return False
+        if not all(_text(concept.get(k)) for k in ("word", "meaning", "source", "rival")):
+            return False
+        rejected = concept.get("rejected")
+        if not isinstance(rejected, list) or not all(
+            isinstance(r, dict) and _text(r.get("meaning")) and _text(r.get("reason")) for r in rejected
+        ):
+            return False
+    return True
+
+
+def _preparation(study: Study) -> tuple[str, str] | None:
+    method = study.plan.get("method")
+    required: set[str] = set()
+    if method != "none":
+        if not isinstance(method, dict) or not _text(method.get("name")) or not _text(method.get("asks_for")):
+            return "PLAN_INCOMPLETE", "Give a method name and asks_for file, or use none."
+        items = read_list(study, method["asks_for"])
+        if not items or not _words(items):
+            return "PREPARATION_MISSING", "Check the asks_for file for " + method["name"]
+        required.update(items)
+
+    lines = study.plan.get("preparation")
+    missing: set[str] = set()
+    seen: set[str] = set()
+    if not isinstance(lines, list):
+        missing.add("preparation")
+        lines = []
+    for i, line in enumerate(lines, 1):
+        if not isinstance(line, dict) or not _text(line.get("item")):
+            missing.add(f"line {i}")
+            continue
+        item = line["item"]
+        where = line.get("where")
+        valid = (_text(where) and exists(study, where, nonempty=True)
+                 if "where" in line else _text(line.get("none")))
+        if item in seen or len(line) != 2 or not valid:
+            missing.add(item)
+        seen.add(item)
+    missing.update(required - seen)
+    if missing:
+        return "PREPARATION_MISSING", "Check preparation for " + ", ".join(sorted(missing))
+    return None
+
+
+def _valid_proof(study: Study, step: Json) -> bool:
+    proof = step.get("proof")
+    if not isinstance(proof, dict):
+        return False
+    if proof.get("kind") == "word":
+        return set(proof) == {"kind"}
+    if proof.get("kind") == "value":
+        field = proof.get("field")
+        return (set(proof) == {"kind", "field", "tolerance"} and step["before"] == "report --release"
+                and _number(proof.get("tolerance")) and _text(field) and numeric_field(study, field))
+    if proof.get("kind") == "examples":
+        path, values = proof.get("file"), proof.get("values")
+        if (set(proof) != {"kind", "file", "values"} or not _text(path)
+                or not _words(values) or path.startswith("plan:")):
+            return False
+        examples = read_list(study, path)
+        return bool(examples) and all(
+            isinstance(row, dict) and set(row) == {"text", "expected", "reason"}
+            and _text(row["text"]) and _text(row["reason"]) and row["expected"] in values
+            for row in examples
+        )
+    return False
+
+
+def _hand_steps(study: Study) -> list[tuple[str, str]]:
+    steps = study.plan.get("by_hand")
+    if not isinstance(steps, list):
+        return [("PLAN_INCOMPLETE", "Give the by_hand list.")]
+    moments = ("freeze", "run", "measure", "report --look", "report --final", "report --release")
+    seen: set[str] = set()
+    problems = []
+    for i, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or not _text(step.get("name")):
+            problems.append(("PLAN_INCOMPLETE", f"Give a name for by_hand step {i}."))
+            continue
+        name, files = step["name"], step.get("files")
+        if name in seen or not re.fullmatch("[a-z0-9-]+", name):
+            reason = "use a unique lowercase name"
+        elif set(step) != {"name", "do", "before", "files", "proof"}:
+            reason = "check the step fields"
+        elif not _text(step.get("do")) or step.get("before") not in moments:
+            reason = "check do and before"
+        elif not files or not _words(files) or not all(exists(study, path) for path in files):
+            reason = "check the file and plan references"
+        elif not _valid_proof(study, step):
+            reason = "check the proof"
+        else:
+            seen.add(name)
+            continue
+        problems.append(("PLAN_INCOMPLETE", f"For step {name}, {reason}."))
+    return problems
+
+
+def _guided(study: Study) -> list[tuple[str, str]]:
+    plan = study.plan
+    problems = []
+    scope = plan.get("cases_of_the_sentence")
+    if (not isinstance(scope, dict) or scope.get("scope") not in ("one case", "several cases")
+            or not _text(scope.get("text"))):
+        problems.append(("PLAN_INCOMPLETE", "Check the scope and text of cases_of_the_sentence."))
+    if not _concepts(plan.get("concepts")):
+        problems.append(("CONCEPT_MISSING", "Complete the concepts or explain why there are none."))
+    if problem := _preparation(study):
+        problems.append(problem)
+    if not _count(plan["hand_labels"].get("few_yes"), 1):
+        problems.append(("LIMIT_INCOMPLETE", "Give a positive whole number for hand_labels.few_yes."))
+    problems.extend(_hand_steps(study))
+    return problems
 
 
 def _missing(study: Study) -> str:
@@ -189,7 +317,7 @@ def _unknown(study: Study) -> list[str]:
                     unknown.append(path)
                 elif section in ("models", "if_a_helper_fails"):
                     visit(f"{section}.*", value)
-                elif path != "models.*.settings":
+                elif path not in ("models.*.settings", "by_hand"):
                     visit(path, value)
 
     visit("", study.plan)
@@ -332,13 +460,13 @@ def _check_results(plan: Json, answers: set[str], helper_texts: set[str]) -> lis
 
 def validate(study: Study) -> list[tuple[str, str]]:
     plan = study.plan
-    problems: list[tuple[str, str]] = []
     if any(len(plan.get(key, [])) > 1 for key in ("questions", "comparisons")):
         return [("NOT_BUILT", "Only one question and one comparison are supported.")]
     if unknown := _unknown(study):
         return [("NOT_BUILT", "Unsupported fields or checks include " + ", ".join(unknown))]
     if missing := _missing(study):
         return [("PLAN_INCOMPLETE", f"Check {missing}.")]
+    problems = _guided(study)
     if not _known_limits(study.known):
         problems.append(("LIMIT_INCOMPLETE", "Check the required number of correct cases."))
     cases = study.known["choices"]["cases"]

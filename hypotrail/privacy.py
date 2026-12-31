@@ -16,7 +16,9 @@ _FILE_FIELDS = {
     "texts.step1", "texts.step2", "texts.layouts", "known_cases",
     "instructions.rule", "instructions.namer", "instructions.checker", "instructions.sorter",
     "looks.simulation.script", "looks.simulation.result",
+    "method.asks_for", "by_hand[].proof.file",
 }
+_REFERENCES = {"preparation[].where", "by_hand[].files[]"}
 _NUMBER = re.compile(
     r"\d+|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|"
@@ -37,7 +39,8 @@ def _strings(value: object, field: str = "") -> Iterator[tuple[str, str]]:
 
 
 def check_files(study: Study) -> None:
-    named = {v for k, v in _strings(study.plan) if k in _FILE_FIELDS}
+    named = {v for k, v in _strings(study.plan)
+             if k in _FILE_FIELDS or (k in _REFERENCES and not v.startswith("plan:"))}
     extra = sorted(study.files.keys() - named - {"plan.json", "functions.py"})
     if extra:
         names = ["[private file name]" if _private_name(name) else name for name in extra]
@@ -78,7 +81,8 @@ def check_blind(study: Study, reason: str, seen: str, previous: Path | None) -> 
     # Reordering a list adds no text. A second occurrence still counts as new.
     old = Counter(_strings(plan))
     for field, text in Counter(_strings(study.plan)) - old:
-        if field in _FILE_FIELDS or field == "choice_pattern" or re.fullmatch(r"models\.[^.]+\.model", field):
+        if (field in _FILE_FIELDS or field in _REFERENCES or field == "choice_pattern"
+                or re.fullmatch(r"models\.[^.]+\.model", field)):
             continue
         check(f"plan.json {field}", text)
 

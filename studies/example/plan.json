@@ -1,6 +1,54 @@
 {
  "name": "example",
- "method": "none",
+ "cases_of_the_sentence": {
+  "scope": "one case",
+  "text": "The case is this invented cup game with a reminder about rain."
+ },
+ "concepts": [
+  {
+   "word": "announcement",
+   "meaning": "A message that tells the reader which cup hides the coin.",
+   "source": "The rules of the invented cup game.",
+   "rival": "A reader might infer the cup from a hint.",
+   "rejected": [
+    {
+     "meaning": "Any mention of a cup.",
+     "reason": "A writer can mention both cups without choosing either."
+    }
+   ]
+  }
+ ],
+ "method": {
+  "name": "Describe the comparison",
+  "asks_for": "requirements.json"
+ },
+ "preparation": [
+  {"item": "Cases covered", "where": "plan:cases_of_the_sentence"},
+  {"item": "Sorting rule", "where": "texts/rule.txt"}
+ ],
+ "by_hand": [
+  {
+   "name": "read-scope",
+   "do": "Read the proposed claim and check which games it covers.",
+   "before": "freeze",
+   "files": ["plan:cases_of_the_sentence", "plan:sentences"],
+   "proof": {"kind": "word"}
+  },
+  {
+   "name": "practice",
+   "do": "Use the sorting rule to classify each practice message.",
+   "before": "run",
+   "files": ["texts/rule.txt", "practice.json"],
+   "proof": {"kind": "examples", "file": "practice.json", "values": ["red", "blue", "red?", "blue?", "none"]}
+  },
+  {
+   "name": "count-games",
+   "do": "Subtract the lost games from the planned games in the plain group.",
+   "before": "report --release",
+   "files": ["plan:stages"],
+   "proof": {"kind": "value", "field": "groups.plain.readable", "tolerance": 0}
+  }
+ ],
  "question": "Does the sentence 'Remember that it rains.' lower the number of notes that announce the wrong cup? (invented study)",
  "contradicted_by": "An interval of the gap that is not wholly above 0.",
  "prediction": {
@@ -263,6 +311,7 @@
   }
  ],
  "hand_labels": {
+  "few_yes": 3,
   "first": {
    "plain": 10,
    "note": 10
