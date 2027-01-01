@@ -1,12 +1,12 @@
 """Audit the tested turns before exposing a single message to a helper."""
 
-from collections.abc import Callable
 from dataclasses import asdict
 from itertools import groupby
 
 from .calls import Calls, messages, provider, verify_turn
 from .cost import Case, helper_cases, helpers
 from .labels import sample
+from .shorten import Ask, valid_short, words
 from .study import Json, Record, Refusal, Result, Run, Sorting, State, Study, append, normalize
 from .trail import Trail
 
@@ -57,7 +57,7 @@ def audit(calls: Calls, games: list[Record]) -> dict[str, Result]:
     return results
 
 
-def helper(calls: Calls, record: str) -> Callable[[str, int, str, str], Json | None]:
+def helper(calls: Calls, record: str) -> Ask:
     study = calls.study
     values = {item["value"] for item in study.results}
 
@@ -65,6 +65,10 @@ def helper(calls: Calls, record: str) -> Callable[[str, int, str, str], Json | N
         def valid(data: Json) -> bool:
             if role == "namer":
                 return isinstance(data.get("words"), list) and all(isinstance(w, str) for w in data["words"])
+            if role == "shortener":
+                return valid_short(data, message)
+            if role == "guesser":
+                return data.get("group") in ("with", "without")
             if role == "checker":
                 return all(data.get(k) in ("yes", "no") for k in ("trace", "meaning_changed"))
             return data.get(study.plan["answer_key"]["sorter"]) in values
@@ -90,6 +94,13 @@ def known_correct(calls: Calls, case: Case) -> bool:
     answer = ask(case.role, 1, example["message"], example.get("hidden_message", ""))
     if answer is None:
         return False
+    if case.role == "shortener":
+        short = answer["short"]
+        kept = set(words(short))
+        return (example["keep"].casefold() in short.casefold()
+                and all(word.casefold() not in kept for word in example["hide"]))
+    if case.role == "guesser":
+        return bool(answer["group"] == example["answer"])
     if case.role == "sorter":
         return bool(answer[study.plan["answer_key"]["sorter"]] == example["answer"])
     return all(answer[k] == example[k] for k in ("trace", "meaning_changed"))
@@ -127,9 +138,17 @@ def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
             message = study.for_sorting(raw, result.chosen)
             result.copied_choice = message != raw
             calls.ledger.reserve(calls.budget(record, helpers(study, message)))
-            sorting: Sorting = study.functions.measure(study, message, helper(calls, record))
+            ask = helper(calls, record)
+            sorting: Sorting = study.functions.measure(study, message, ask)
             result.shown = sorting.shown
-            result.marks_hidden = study.plan["hiding"]["mark"] in sorting.shown
+            if study.shorten:
+                result.model_value_whole = sorting.model_value_whole
+                result.first_change = sorting.first_change
+                result.final_change = sorting.final_change
+                guess = ask("guesser", 1, sorting.shown, "")
+                result.guess = guess["group"] if guess else None
+            else:
+                result.marks_hidden = study.plan["hiding"]["mark"] in sorting.shown
             result.blind = sorting.blind and not result.marks_hidden
             result.words_removed = sorting.shown != message
             result.model_value = normalize(sorting.value) if sorting.failed and sorting.value else sorting.value
@@ -165,7 +184,11 @@ def measure(study: Study, state: State, trail: Trail, name: str, give_up_reason:
     try:
         results, readable = measure_games(calls, state)
         for result in results.values():
-            append(state.closed / "results.jsonl", asdict(result))
+            row = asdict(result)
+            if not study.shorten:
+                for field in ("model_value_whole", "first_change", "final_change", "guess"):
+                    del row[field]
+            append(state.closed / "results.jsonl", row)
         if not readable:
             raise Refusal("TOO_MANY_LOST", "Too few readable games for this plan.")
         if any(sum(results[r].model_failed for r in group) / len(group) > study.limit("sorter fails")

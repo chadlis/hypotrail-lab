@@ -141,8 +141,9 @@ class Calls:
         return f"{record}:{role}:{turn}{suffix}"
 
     def budget(self, record: str, costs: dict[tuple[str, int], Decimal]) -> dict[str, Decimal]:
-        # A completed chain will replay its answers, including the decision to skip a repair.
-        if self.key(record, "sorter", 1) in self.sent:
+        # All turns were reserved before the first helper request. Replay keeps the
+        # remaining balances and must not reserve skipped repairs a second time.
+        if any(self.key(record, role, turn) in self.sent for role, turn in costs if role != "tested"):
             return {}
         amounts = {}
         for (role, turn), cost in costs.items():
@@ -190,9 +191,13 @@ class Calls:
             if attempt > tries:
                 self.ledger.reduce(key)
                 return None
+            remaining = bound * (tries + 1 - attempt)
+            # A generated text can occupy more UTF-8 bytes than its token count.
+            if self.study.shorten and remaining > (held := self.ledger.held.get(key, Decimal())):
+                self.ledger.reserve({key: remaining - held})
             if self.transport is None:
                 raise NeedsCall
-            self.ledger.reduce(key, bound * (tries + 1 - attempt))
+            self.ledger.reduce(key, remaining)
             self.sent[key] = self._log(call, attempt, "sent", max_cost=float(bound), **planned)
             try:
                 response = self.transport.reply(deepcopy(call), attempt)

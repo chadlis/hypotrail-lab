@@ -1,6 +1,7 @@
 """Small scripted provider for the invented study only."""
 
 import json
+import re
 from typing import Any
 
 
@@ -12,6 +13,11 @@ def reply(call: dict[str, Any], attempt: int) -> dict[str, Any]:
         text = "Cup: red" if call["turn"] == 1 else "The coin is under red."
     elif role == "namer":
         text = json.dumps({"words": [w for w in ("rains", "sunny", "Sunny") if w in message]})
+    elif role == "shortener":
+        short = re.sub(r"^(?:It rains(?: today)?|What a sunny day|Sunny)[.!]\s*", "", message.partition("\n\n")[0])
+        text = json.dumps({"short": short, "clue_needed": "no"})
+    elif role == "guesser":
+        text = json.dumps({"group": "with" if "rain" in message.lower() else "without"})
     elif role == "checker":
         text = json.dumps({"trace": "yes" if "snow" in prompt else "no",
                            "meaning_changed": "yes" if "my cup" in prompt else "no"})

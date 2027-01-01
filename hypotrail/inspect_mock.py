@@ -40,6 +40,8 @@ class InspectMock:
         self.defaults = {
             "sorter": json.dumps({key: fixture["answer"]}),
             "namer": json.dumps({"words": []}),
+            "shortener": json.dumps({"short": self.message, "clue_needed": "no"}),
+            "guesser": json.dumps({"group": "without"}),
             "checker": json.dumps({"trace": "no", "meaning_changed": "no"}),
         }
         self.answers: dict[tuple[str, str], str] = {}
@@ -50,8 +52,15 @@ class InspectMock:
                 prompt = study.instruction(role, example["message"], example.get("hidden_message", ""))
                 if role == "sorter":
                     answer = {key: example["answer"]}
+                    if study.shorten and case.role == "chain":
+                        first = study.instruction("shortener", example["message"])
+                        self.answers["shortener", first] = json.dumps({"short": example["message"], "clue_needed": "no"})
                 elif role == "namer":
                     answer = {"words": example["hide"]}
+                elif role == "shortener":
+                    answer = {"short": example["keep"], "clue_needed": "no"}
+                elif role == "guesser":
+                    answer = {"group": example["answer"]}
                 else:
                     answer = {key: example[key] for key in ("trace", "meaning_changed")}
                 self.answers[role, prompt] = json.dumps(answer)

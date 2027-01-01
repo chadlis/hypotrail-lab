@@ -310,6 +310,10 @@ class Result:
     copied_choice: bool = False
     model_value: str | None = None
     model_failed: bool = False
+    model_value_whole: str | None = None
+    first_change: str | None = None
+    final_change: str | None = None
+    guess: str | None = None
 
 
 @dataclass
