@@ -97,6 +97,7 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
         if answer is None:
             fields = {k: fields[k] for k in ("planned", "readable", "lost", "lost_reasons", "cut", "words_removed")}
         totals[group] = fields
+    reasons = [row["reason"] for row in rows(state.closed / "calls.jsonl") if row["event"] == "given_up"]
     data: Json = {
         "result": result, "sentence": study.plan["sentences"][result],
         "look": answer.look if answer else None,
@@ -107,6 +108,7 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
         "status": "exploratory" if run.exploratory else study.plan["comparisons"][0]["status"],
         "earlier_results": [r for r in run.history if r["freeze"] < len(state.freezes)],
         "first_helper_test_failed": run.first_helper_test_failed,
+        "given_up": len(reasons), "give_up_reasons": list(dict.fromkeys(reasons)),
         "runs": [dict(number=r.number, reason=r.reason, counts=r == run) for r in state.runs],
         "freezes": [dict(number=f.number, reason=f.reason, seen=f.seen, changes=f.changes)
                     for f in state.freezes],
@@ -189,6 +191,13 @@ def markdown(study: Study, report: Json) -> str:
     for run in report["runs"]:
         status = "counts" if run["counts"] else "does not count"
         lines.append(f"Run {run['number']} {status} ({run['reason'] or 'initial run'}).")
+    total = report["given_up"]
+    if total:
+        reasons = ", ".join(report["give_up_reasons"])
+        calls = "call" if total == 1 else "calls"
+        lines.append(f"The author gave up {total} {calls} at maximum cost ({reasons}).")
+    else:
+        lines.append("The author gave up no calls.")
     if report["first_helper_test_failed"]:
         lines.append("The first helper test failed.")
     lines.append("Choice, transport and copy checks passed. " +

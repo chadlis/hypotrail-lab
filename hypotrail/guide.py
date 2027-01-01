@@ -61,8 +61,10 @@ def _position(study: Study, state: State, proofs: Proofs, done: list[str]) -> St
     if pending_calls(rows(state.closed / "calls.jsonl")):
         # A helper lookup must resume measurement. A completed run cannot start again.
         command = "measure" if run.finished else "run"
-        return Step("pending", "author", command, "A call has no known outcome. Arrange a lookup before continuing.",
-                    blocks if not run.finished else [])
+        options = [] if run.finished else blocks
+        options.append(f"Alternatively, {command} --give-up --reason TEXT counts each unresolved call "
+                       "at its maximum cost and continues.")
+        return Step("pending", "together", command, f"Retry {command} to look up pending calls.", options)
     if not run.finished:
         return Step("run", "program", "run", "Resume the stopped run.", blocks)
     if run.failure != "TOO_MANY_LOST":

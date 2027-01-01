@@ -149,17 +149,17 @@ def measure_games(calls: Calls, state: State) -> tuple[dict[str, Result], list[l
     return results, readable
 
 
-def measure(study: Study, state: State, trail: Trail, name: str) -> tuple[str, str, Json]:
+def measure(study: Study, state: State, trail: Trail, name: str, give_up_reason: str = "") -> tuple[str, str, Json]:
     if not state.runs or not state.runs[-1].finished:
         raise Refusal("RUN_NOT_FINISHED", "Finish the run first.")
     run = state.runs[-1]
-    trail.preflight("measure")
+    trail.preflight("measure", reason=give_up_reason)
     if run.measured and trail.interrupted == "measure":
         # The results and sample were saved before the interrupted trail commit.
         trail.record("measure")
         return "DONE", "Messages measured.", {}
     calls = Calls(study, state, provider(name, study))
-    calls.recover()
+    calls.recover(give_up_reason)
     try:
         results, readable = measure_games(calls, state)
         for result in results.values():

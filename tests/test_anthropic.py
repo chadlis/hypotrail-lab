@@ -177,6 +177,9 @@ def test_unknown_stays_pending_without_lookup(trial: Trial, sdk: Mock, failure: 
     assert answers and all(row["event"] == "unknown" for row in answers)
     request(trial, "PENDING")
     assert client.messages.create.call_count == len(answers)
+    client.messages.create.side_effect = None
+    request(trial, "DONE", "--give-up", "--reason", "connection dropped")
+    assert sum(r["event"] == "given_up" for r in trial.log("calls")) == len(answers)
     client.messages.retrieve.assert_not_called()
 
 

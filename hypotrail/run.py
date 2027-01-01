@@ -89,7 +89,7 @@ def plan_run(calls: Calls, state: State) -> tuple[list[Record], list[Record], di
 
 
 def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
-              reason: str, stop_after: int | None) -> tuple[str, str, Json]:
+              reason: str, stop_after: int | None, give_up: bool = False) -> tuple[str, str, Json]:
     previous = state.runs[-1] if state.runs else None
     # Retrying the same --new-run resumes the number already assigned to it.
     if new and previous and previous.number > 1 and not previous.finished and previous.reason == reason:
@@ -111,7 +111,7 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
     if starting:
         state = start_run(state, reason)
     calls = Calls(study, state, transport)
-    calls.recover()
+    calls.recover(reason if give_up else "")
     missing, remaining, known = plan_run(calls, state)
     if starting:
         state.save()

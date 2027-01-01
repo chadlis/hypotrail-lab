@@ -44,7 +44,7 @@ def read_list(study: Study, path: str) -> list[object]:
 def numeric_field(study: Study, path: str) -> bool:
     """Check possible targets now. The actual field may depend on the result."""
     match path.split("."):
-        case ["look" | "low" | "high" | "disagreements"]:
+        case ["look" | "low" | "high" | "disagreements" | "given_up"]:
             return True
         case ["gap_range", "0" | "1"]:
             return True

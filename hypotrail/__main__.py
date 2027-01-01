@@ -8,6 +8,7 @@ from copy import copy
 from pathlib import Path
 from typing import NoReturn
 
+from .calls import pending_calls
 from .cost import estimate
 from .guide import broken_plan, guide
 from .labels import label
@@ -16,7 +17,7 @@ from .privacy import check_files
 from .proofs import Proofs
 from .report import report
 from .run import run_games
-from .study import Freeze, Json, Refusal, State, Study, require_no
+from .study import Freeze, Json, Refusal, State, Study, require_no, rows
 from .trail import Trail
 from .validation import open_fields, validate
 
@@ -139,6 +140,11 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
         raise Refusal("NOT_FROZEN", "Freeze the study first.")
     else:
         study = Study(args.study, state.freezes[-1].files)
+    if args.command in ("run", "measure") and args.give_up:
+        if not args.reason:
+            raise Refusal("REASON_MISSING", "Give a reason to abandon pending calls.")
+        if not pending_calls(rows(state.closed / "calls.jsonl")):
+            raise Refusal("NOTHING_PENDING", "No call is waiting for an outcome.")
     before = args.command
     if before == "report":
         before = "report --release" if args.release else "report --final" if args.final else "report --look"
@@ -151,9 +157,10 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
     if args.command == "freeze":
         return freeze(args, study, state, trail)
     if args.command == "run":
-        return run_games(study, state, trail, args.provider, args.new_run, args.reason, args.stop_after)
+        return run_games(study, state, trail, args.provider, args.new_run, args.reason,
+                         args.stop_after, args.give_up)
     if args.command == "measure":
-        return measure(study, state, trail, args.provider)
+        return measure(study, state, trail, args.provider, args.reason if args.give_up else "")
     if args.command == "label":
         return label(study, state, trail, args.show, args.number, args.value, args.doubt)
     return report(study, state, trail, args.final, args.release, args.reason, args.second, set(args.accept))
@@ -201,7 +208,9 @@ def arguments() -> argparse.Namespace:
     options.add_argument("--second", type=Path)
     options.add_argument("--accept", action="append", default=[], metavar="FINGERPRINT")
     for command in ("check", "freeze", "run", "measure", "label", "report"):
-        commands.add_parser(command, parents=[paths, options], allow_abbrev=False)
+        sub = commands.add_parser(command, parents=[paths, options], allow_abbrev=False)
+        if command in ("run", "measure"):
+            sub.add_argument("--give-up", action="store_true")
     args = parser.parse_args()
     if not hasattr(args, "study") or not hasattr(args, "work"):
         raise Refusal("BAD_ARGUMENT", "Give both --study and --work.")

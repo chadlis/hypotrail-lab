@@ -92,7 +92,7 @@ def reply(call, attempt):
     t.run(expect="PENDING")
     before = t.log("calls")
     pending = t.cli("next", expect="NEXT")["data"]
-    assert pending["step"] == "pending" and pending["owner"] == "author" and pending["command"] == "run"
+    assert pending["step"] == "pending" and pending["owner"] == "together" and pending["command"] == "run"
     assert len(before) == 190
     t.run(expect="PENDING")
     assert t.log("calls") == before

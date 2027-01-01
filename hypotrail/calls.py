@@ -106,13 +106,13 @@ class Calls:
         self.ledger.spend(key, amount)
         return row
 
-    def recover(self) -> None:
-        # Each answered event is written immediately before its matching spend.
-        answers = [row for row in self.events if row["event"] == "answered"]
-        for answer in answers[self.ledger.payments:]:
-            self.ledger.spend(answer["call_id"], Decimal(str(answer["cost"])))
+    def recover(self, give_up: str = "") -> None:
+        # A kill can separate the journal entry from its matching spend.
+        charges = [row for row in self.events if "cost" in row]
+        for charge in charges[self.ledger.payments:]:
+            self.ledger.spend(charge["call_id"], Decimal(str(charge["cost"])))
 
-        pending = False
+        unresolved = []
         for row in pending_calls(self.events):
             sent = self.sent[row["call_id"]]
             call = {k: sent[k] for k in ("call_id", "record_id", "role", "turn", "messages",
@@ -123,11 +123,18 @@ class Calls:
             except Exception:
                 reply = None
             if reply is None or reply["status"] == "unknown":
-                pending = True
+                unresolved.append(sent)
             else:
                 self._receive(call, row["attempt"], reply)
-        if pending:
+        if unresolved and not give_up:
             raise Refusal("PENDING", "Some previous requests still have no known outcome.")
+        for sent in unresolved:
+            amount = Decimal(str(sent["max_cost"])) if "max_cost" in sent else self._bound(sent)
+            self._log(sent, sent["attempt"], "given_up", cost=float(amount), reason=give_up)
+            self.ledger.spend(sent["call_id"], amount)
+
+    def _bound(self, call: Json) -> Decimal:
+        return maximum(self.study, call["role"], "".join(m["content"] for m in call["messages"]))
 
     def key(self, record: str, role: str, turn: int) -> str:
         suffix = "" if role == "tested" else f":{self.revision}"
@@ -159,7 +166,7 @@ class Calls:
         planned = dict(messages=conversation, model=model["model"], company=model["company"],
                        settings=model["settings"])
         call = dict(record_id=record, call_id=key, role=role, turn=turn, **planned)
-        bound = maximum(self.study, role, "".join(m["content"] for m in conversation))
+        bound = self._bound(call)
         row = self.last.get(key)
         while True:
             if row and row["event"] == "answered":
@@ -186,7 +193,7 @@ class Calls:
             if self.transport is None:
                 raise NeedsCall
             self.ledger.reduce(key, bound * (tries + 1 - attempt))
-            self.sent[key] = self._log(call, attempt, "sent", **planned)
+            self.sent[key] = self._log(call, attempt, "sent", max_cost=float(bound), **planned)
             try:
                 response = self.transport.reply(deepcopy(call), attempt)
             except Exception:
