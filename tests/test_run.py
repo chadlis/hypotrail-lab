@@ -91,6 +91,8 @@ def reply(call, attempt):
     t.provider = f"fake:{file}"
     t.run(expect="PENDING")
     before = t.log("calls")
+    pending = t.cli("next", expect="NEXT")["data"]
+    assert pending["step"] == "pending" and pending["owner"] == "together" and pending["command"] == "run"
     assert len(before) == 190
     t.run(expect="PENDING")
     assert t.log("calls") == before
@@ -115,13 +117,21 @@ def test_money_before_first_call(tmp_path: Path, ceiling: float) -> None:
     # 24 known helper calls + 5 per game at 100 tokens, 2 tested at 500, all thrice.
     t.plan["money"]["ceiling"] = ceiling
     t.start()
+    blocks = t.cli("next", expect="NEXT")["data"]["blocks"]
+    assert not t.log("records") and not t.log("ledger")
     if ceiling < 0.0117:
+        assert "MONEY" in str(blocks) and "ceiling" in str(blocks)
         t.run(expect="MONEY")
         assert not t.log("calls") and not t.log("ledger")
     else:
+        assert not blocks  # The first game fits even though the entire run would not.
         t.run("--stop-after", "1", expect="STOPPED")
         assert len(t.log("calls")) == 4
-        assert max(row["reserved"] for row in t.log("ledger")) == ceiling
+        ledger = t.log("ledger")
+        assert max(row["reserved"] for row in ledger) == ceiling
+        assert "MONEY" in str(t.cli("next", expect="NEXT")["data"]["blocks"])
+        assert t.log("ledger") == ledger
+        t.run(expect="MONEY")
 
 
 def test_inspect_mock_turns(tmp_path: Path) -> None:

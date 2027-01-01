@@ -164,8 +164,8 @@ def test_file_identity_checked_before_loading_code(tmp_path: Path) -> None:
         trial.cli(command, expect="FILE_CHANGED")
 
 
-def test_method_is_free_text(tmp_path: Path) -> None:
-    trial = Trial(tmp_path)
-    trial.plan["method"] = "7"
+def test_method_name_is_free_text(tmp_path: Path) -> None:
+    trial = Trial(tmp_path, guided=True)
+    trial.plan["method"]["name"] = "7"
     trial.save()
     trial.cli("check")

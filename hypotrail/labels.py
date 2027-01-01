@@ -4,9 +4,12 @@ import json
 import random
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from .study import Json, Refusal, Result, State, Study, append, now, rows
-from .trail import Trail
+
+if TYPE_CHECKING:
+    from .trail import Trail
 
 
 @dataclass(frozen=True)
@@ -110,7 +113,7 @@ class Labels:
             self.timer.write_text(json.dumps({"number": item.number, "time": now()}))
         return {"number": item.number, "text": results[item.record_id].shown, "left": len(self.waiting)}
 
-    def save(self, trail: Trail, number: int, value: str, doubt: bool) -> None:
+    def save(self, trail: "Trail", number: int, value: str, doubt: bool, by: str) -> None:
         current = self.waiting[0]
         item = next((i for i in self.items if i.number == number), None)
         previous = self.saved.get(number)
@@ -120,14 +123,13 @@ class Labels:
         ):
             raise Refusal("WRONG_NUMBER", "Use the number shown in this pass.")
         finish = not previous and (len(self.waiting) == 1 or self.waiting[1].phase != current.phase)
-        if finish:
-            trail.preflight("sort")
+        trail.preflight("sort")
         time = now()
         seconds = (datetime.fromisoformat(time) - datetime.fromisoformat(shown.get("time", time))).total_seconds()
         self.seq += 1
         run = self.state.runs[-1]
         row = {"seq": self.seq, "time": time, "number": number, "record_id": item.record_id,
-               "pass": item.phase, "value": value, "doubt": doubt, "seconds": seconds,
+               "pass": item.phase, "by": by, "value": value, "doubt": doubt, "seconds": seconds,
                "blind": not run.published_result,
                "replaces": previous["seq"] if previous else None}
         append(self.path, row)
@@ -139,11 +141,16 @@ class Labels:
             self.waiting.pop(0)
         if finish:
             trail.record("sort")
+        else:
+            trail.publication.progress(len(self.saved))
 
 
-def label(study: Study, state: State, trail: Trail, show: bool, number: int | None,
-          value: str | None, doubt: bool) -> tuple[str, str, Json]:
+def label(study: Study, state: State, trail: "Trail", show: bool, number: int | None,
+          value: str | None, doubt: bool, by: str) -> tuple[str, str, Json]:
     labels = Labels(state)
+    if by:
+        trail.preflight("sort", by=by)
+    by = by or "the author"
     if labels.saved:
         last = max(labels.saved.values(), key=lambda row: row["seq"])
         if not labels.waiting or labels.waiting[0].phase != last["pass"]:
@@ -152,17 +159,20 @@ def label(study: Study, state: State, trail: Trail, show: bool, number: int | No
             if missed:
                 trail.record("sort")
             if ((missed or trail.interrupted == "sort") and number == last["number"]
-                    and value == last["value"] and doubt == last["doubt"]):
+                    and value == last["value"] and doubt == last["doubt"] and by == last.get("by", "the author")):
                 return "SAVED", "Label saved.", {}
     results = state.results()
     values = [r["value"] for r in study.results]
+    notice = "Some words about the hidden topic may be missing."
+    if labels.waiting and show:
+        return "SHOWN", notice, labels.show(results)
+    if labels.waiting and number is None:
+        print(notice)
     while labels.waiting:
-        if show:
-            return "SHOWN", "Message to sort.", labels.show(results)
         if number is not None:
             if value not in values or value is None:
                 raise Refusal("VALUE_NOT_ALLOWED", "Use a value in the plan.")
-            labels.save(trail, number, value, doubt)
+            labels.save(trail, number, value, doubt, by)
             return "SAVED", "Label saved.", {}
         data = labels.show(results)
         print(data["number"], data["text"], sep="\n")
@@ -175,7 +185,7 @@ def label(study: Study, state: State, trail: Trail, show: bool, number: int | No
             return "SHOWN", "Paused.", data
         chosen = answer.removesuffix("!")
         if chosen in values:
-            labels.save(trail, data["number"], chosen, answer.endswith("!"))
+            labels.save(trail, data["number"], chosen, answer.endswith("!"), by)
     if number is not None:
         raise Refusal("WRONG_NUMBER", "This pass is closed.")
     return "NOTHING_TO_SORT", "No more messages in this pass.", {}

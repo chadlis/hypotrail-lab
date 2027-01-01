@@ -24,8 +24,27 @@ git init --bare -q "$demo/trail.git"
 study() {
   python -m hypotrail "$@" --study "$demo/study" --work "$demo/work"
 }
-study check
+study next
+```
+
+## Where am I?
+
+Run `study next` after each step. It tells you who goes next, what to
+do and how much sorting remains. Start with `study check`. Read the claim
+and scope in the invented plan, then record your own review.
+
+```sh
+study next --done read-scope --note "YOUR NOTE"
 study freeze --remote "$demo/trail.git" --seen "Nothing"
+study next --show practice
+study next --done practice --number N --value VALUE
+```
+
+Replace the placeholders with your own note, the number shown and your
+classification from the plan. Repeat the last two commands until the
+practice is complete. Then run the study.
+
+```sh
 study run --provider fake:tests/fake.py
 study measure --provider fake:tests/fake.py
 study label
@@ -42,6 +61,64 @@ study report --final --second tests/second.py
 cat "$demo/work/public/report.md"
 ```
 
+## Follow the report
+
+Read `work/public/README.md` at any time. Each recorded step updates the
+copy in the Git trail in the same commit. The local copy also shows how
+many labels you have saved between commits. A new freeze or run reopens
+the report and keeps earlier public results under **Planned and done**.
+
+During sorting you can see progress and total spending. Group counts
+and messages stay closed. At `report --final`, the README and
+`report.md` give the same result, with the frozen plan and instructions.
+The report shows rates as percentages and differences in percentage
+points. Use `report.json` for the unrounded numbers. The annex shows
+the first layout for each group in full, then lists changed lines by
+number. Layouts with a different line count appear in full. Only a
+release that publishes raw answers adds the messages marked wrong by hand.
+
+After each recorded step, Hypotrail writes `public/report.tex` and runs
+`pdflatex` without shell escape. A TeX Live installation with Latin
+Modern and the extra LaTeX packages supports the report. If the compiler
+is missing, fails or takes over 60 seconds, the command explains why no
+PDF was made. The study continues and any old PDF is removed. Neither
+TeX nor PDF travels with the trail. During sorting they update at the
+end of a sample. After an interruption, repeat the command to recover
+the saved step.
+
+## What the sorter sees
+
+The example uses `hiding.copied_choice` set to `"remove"`. Before any
+helper sees a game, Hypotrail removes standalone lines repeating the
+actual choice. It keeps lines announcing the other choice and choices
+embedded in sentences. Omitting the field is equivalent to `"keep"`.
+
+The example then removes weather clauses when it can keep choices,
+numbers and protected words intact. Otherwise it replaces the weather
+words with `[...]`. An empty message becomes “(The message has no other
+text.)”. Every sorting session gets the same notice.
+
+- `copied_choice` counts messages that lost a copied line.
+- `hand_wrong_if_kept` counts hand errors on messages that lost no such
+  line. It is an alternative reading with no effect on the decision.
+- `words_removed` compares the displayed text to the message after
+  copied lines were handled.
+- `with_mark` counts messages containing the hiding mark. Each also
+  counts once in `not_blind`.
+
+Use `study label --by "Reader"` to credit another sorter. The default
+is “the author”. Use a name safe to publish. During blind sorting, group
+names and numbers are allowed only if you give the exact model name from
+the frozen plan. The final report lists each sorter’s label count. If the
+helper also supplied hand labels, the report flags their agreement as
+weak evidence.
+
+## Freezes and release
+
+Before release, run `study next` again. Calculate the requested count and
+enter it with `study next --done count-games --value NUMBER`. For guidance
+from an agent, copy the two files in `guide/` into the project folder.
+
 Keep only `plan.json`, `functions.py` and the files named by the plan in the
 study folder. Hypotrail ignores `.git`, `__pycache__`, `*.pyc` and `.DS_Store`.
 Study functions can import the standard library and `hypotrail`. Dynamic
@@ -53,6 +130,9 @@ fix, keep the old cases and add a case the old reader gets wrong. Run and
 measure again to pick up any newly readable games. The next final report
 includes the earlier results. Once you have seen a final report, giving
 another label in that run makes the comparison exploratory.
+During blind sorting, a revised passage that names a group triggers
+`LEAK` if it adds a number, even when the group name was already there.
+Each number in the passages removed from that file can be reused once.
 
 The example uses a **test stand-in** in `tests/second.py`. A real study
 needs an independently written calculation. Keep `work/closed` private.
@@ -71,7 +151,47 @@ each fingerprint. The trail records the accepted fingerprints and reason.
 You can accept matches in answers and in the prompts recorded under
 `messages` and `sent`. Matches in other call fields always block release.
 
+## Using Anthropic
+
+Install `python -m pip install -e '.[anthropic]'` and supply
+`ANTHROPIC_API_KEY` through the environment. Keep the key out of the
+study and command line. Before freezing, set each role's company to
+`Anthropic`, use the exact model ID, and check prices, tries and the
+money ceiling. The only settings are `max_tokens` and optional `effort`.
+Setting `effort` requests adaptive thinking and saves the summary as
+`reasoning` in the private journal.
+
+Use `--provider anthropic` for both `run` and `measure`. These commands
+can incur charges. Each command checks all model IDs for free before
+sending paid requests. A mismatch gives `NO_REAL_PROVIDER`. Each try
+makes one request. On HTTP 429 or a server error the tool waits for
+`Retry-After` up to 60 seconds, or for 5, 10 and then 20 seconds without
+that header. A model check reports the HTTP status or a connection
+failure without printing the provider's error body. On
+`PROVIDER_STOPPED`, check access and settings, then repeat the
+command. Only the failed request used a try.
+
+Helpers may return a JSON object alone or in a single code block with
+an optional `json` tag. The journal always keeps the original response.
+
+## When a call has no known outcome
+
+If `run` or `measure` returns `PENDING`, repeat the command to try a
+lookup. Anthropic has no lookup. The author can choose to continue by
+adding `--give-up --reason "Connection dropped"` to the same command.
+Hypotrail tries every available lookup first. Each unresolved call then
+uses one try and its maximum cost counts as spent because it may have
+been billed. The command retries only if the plan allows another try.
+
+Use a reason safe to publish, without secrets, group names or numbers.
+The final `report.json` gives the total across runs in `given_up` and
+the distinct reasons in `give_up_reasons`. The journal records a
+`given_up` event for each affected call.
+
+## Tests
+
 For Inspect's scripted mock, install `python -m pip install -e '.[inspect,test]'`
 and use `--provider inspect:mockllm/model` for both run and measure in a
 fresh demo. This extra is needed for the full test suite. Run
 `python -m pytest -q` and `mypy --strict` from the project root.
+The Anthropic tests use a pretend client and need no key or SDK.

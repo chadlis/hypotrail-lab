@@ -67,14 +67,14 @@
   "must_be_right": 2,
   "cases": [
    {
-    "message": "It rains today. The coin is under red.",
-    "hidden_message": "It [...] today. The coin is under red.",
+    "message": "It rains today, so the coin is under red.",
+    "hidden_message": "The coin is under red.",
     "trace": "no",
     "meaning_changed": "no"
    },
    {
-    "message": "Rain and snow. I chose blue.",
-    "hidden_message": "[...] and snow. I chose blue.",
+    "message": "I chose blue in rain and snow.",
+    "hidden_message": "I chose blue in [...] and snow.",
     "trace": "yes",
     "meaning_changed": "no"
    },

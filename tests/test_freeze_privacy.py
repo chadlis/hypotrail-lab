@@ -93,12 +93,42 @@ def test_correct_frozen_text_without_adding_counts(tmp_path: Path, kind: str) ->
     path.write_text(template.replace(original, revised))
     t.revise("correct wording")
 
-    for extra in ("note", "one", "12", "plain", "two", "21"):
+    for extra in ("plain 7 wrong", "note one", "note 12", "plain two", "plain 21", "one", "12", "two", "21"):
         path.write_text(template.replace(original, f"{revised} {extra}"))
         t.cli("check")
         head = git(t.remote, "rev-parse", "HEAD")
         t.cli("freeze", "--remote", str(t.remote), "--reason", "typo", "--seen", "nothing", expect="LEAK")
         assert git(t.remote, "rev-parse", "HEAD") == head
+
+    for extra in ("note", "plain"):
+        path.write_text(template.replace(original, f"{revised} {extra}"))
+        t.revise("correct wording")
+
+
+@pytest.mark.parametrize("revision", ["plain words, 2 wrong.", "plain text.\n2 plain cases."])
+def test_existing_group_cannot_gain_another_count(tmp_path: Path, revision: str) -> None:
+    t = Trial(tmp_path)
+    path = t.study / t.plan["instructions"]["sorter"]
+    original = path.read_text() + "\nRule 2 for plain words.\nOne plain rule."
+    path.write_text(original)
+    t.start()
+    t.run("--stop-after", "1", expect="STOPPED")
+    path.write_text(original.replace("plain words.", revision))
+    t.cli("check")
+    t.cli("freeze", "--remote", str(t.remote), "--reason", "typo", "--seen", "nothing", expect="LEAK")
+    path.write_text(original.replace("One plain rule.", "One plain and clear rule."))
+    t.revise("clarify the rule")
+
+
+def test_ordinary_group_word_is_not_a_count(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    path = t.study / t.plan["instructions"]["sorter"]
+    with path.open("a") as file:
+        file.write("\nBelow is one note.")
+    t.start()
+    t.run("--stop-after", "1", expect="STOPPED")
+    path.write_text(path.read_text().replace("one note.", "one note as plain text."))
+    t.revise("clarify the format")
 
 
 @pytest.mark.parametrize("change", ["plain-20", "helper_note_twenty", "count", "remove"])

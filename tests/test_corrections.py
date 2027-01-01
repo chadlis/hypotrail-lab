@@ -29,8 +29,9 @@ def check_table(t: Trial) -> dict[str, dict[str, str]]:
         lost = Counter(r["lost_reason"] for r in games if r["status"] == "lost")
         totals = dict(planned=len(games), readable=len(games) - lost.total(), lost=lost.total(),
                       lost_reasons=lost, doubts=sum(int(r["doubts"]) for r in games))
-        for field in ("cut", "model_wrong", "model_hints", "model_failed", "not_blind", "with_mark",
-                      "hand_checked", "added", "missed", "hand_wrong", "again_changed"):
+        for field in ("cut", "model_wrong", "model_hints", "model_failed", "not_blind", "with_mark", "words_removed",
+                      "copied_choice", "hand_wrong_if_kept", "hand_checked", "added", "missed", "hand_wrong",
+                      "again_changed"):
             totals[field] = sum(r[field] == "True" for r in games)
         assert totals == expected
     return {r["record_id"]: r for r in rows}
@@ -67,6 +68,7 @@ def reply(call, attempt):
     groups = t.public()["groups"]
     assert sum(g["doubts"] for g in groups.values()) == 9
     assert all(g["cut"] == 4 for g in groups.values())
+    assert groups["plain"]["words_removed"] == 4 and groups["note"]["words_removed"] == 0
     assert groups["plain"]["added"] == 2 and groups["note"]["model_hints"] == 4
     check_table(t)
 

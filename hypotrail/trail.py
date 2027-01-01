@@ -5,15 +5,21 @@ import json
 import os
 import secrets
 import subprocess
+from collections import Counter
+from copy import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .privacy import check_answers, check_blind, check_files, scan
-from .study import Json, Refusal, Study, now
+from .labels import Labels
+from .narrative import Totals
+from .privacy import check_answers, check_blind, scan
+from .publication import RESULT_FILES, Publication
+from .study import Json, Refusal, State, Study, now, rows
 
 _STEPS = {"check", "freeze", "start", "stop", "end", "measure", "sort", "look", "final", "release"}
 
 _FREEZES = "refs/hypotrail/freezes/"
+OFFLINE = "The remote does not answer. Reconnect before running."
 
 
 def _freeze_refs(remote: str) -> str:
@@ -42,6 +48,7 @@ class Trail:
         self.pending = self.closed / "trail-pending.json"
         self.tip = self.closed / "trail-tip"
         self.interrupted = ""
+        self.publication = Publication(work, study)
 
     def _git(self, *args: str, index: str = "", data: bytes = b"") -> str:
         return self._bytes(*args, index=index, data=data).decode().strip()
@@ -102,6 +109,14 @@ class Trail:
         if repairs and self._git("status", "--porcelain", "--ignored"):
             raise Refusal("SECRET", "Cannot verify changes in the trail.")
 
+    def final_report(self) -> Json:
+        """Read the committed report even if a working copy is edited or cut."""
+        try:
+            report: Json = json.loads(self._bytes("cat-file", "blob", "HEAD:report.json"))
+            return report
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise Refusal("SECRET", "Cannot verify the final report in the trail.") from None
+
     def recorded(self, journal: Path) -> bool:
         """A last label can reach disk before Git even creates the sort commit."""
         salt = (self.closed / "salt.txt").read_bytes()
@@ -122,6 +137,7 @@ class Trail:
         index.replace(self.root / ".git/index")
         self.tip.write_text(commit)
         self._restore(commit, parent)
+        self.publication.publish()
         self.pending.unlink()
 
     def resume(self) -> None:
@@ -153,15 +169,59 @@ class Trail:
         except (OSError, ValueError, LookupError, subprocess.CalledProcessError):
             raise Refusal("SECRET", "Cannot recover the trail.") from None
 
-    def preflight(self, step: str, *, reason: str = "", seen: str = "",
+    def recover(self, state: State) -> None:
+        self.resume()
+        count = None
+        if state.runs and state.runs[-1].measured and not state.runs[-1].final:
+            labels = Labels(state)
+            if labels.waiting and state.freezes[-1].files == self.study.fingerprints():
+                count = len(labels.saved)
+        files, labels_changed = self.publication.repair_needed(count)
+        if files or labels_changed:
+            self.preflight("check")
+            if files:
+                self.publication.publish()
+            if count is not None:
+                self.publication.progress(count)
+
+    def _prepare(self, entry: Json, files: dict[str, bytes], games: int | None) -> None:
+        steps = rows(self.root / "steps.jsonl")
+        state = State.load(self.closed.parent)
+        step = entry["step"]
+        study = self.study
+        if step == "check" and state.freezes:
+            # Until the new files pass freeze, use only the last approved plan.
+            study = copy(study)
+            study.plan = json.loads((self.closed / "plan.json").read_bytes())
+            study.stage = study.plan["stages"][0]
+        if step == "check":
+            for text in (study.plan["question"], study.plan["cases_of_the_sentence"]["text"],
+                         study.plan["prediction"].get("date")):
+                scan("README.md", str(text).encode())
+        planned = len(study.stage["groups"]) * study.stage["layouts"] * study.stage["repeats"]
+        if games is None:
+            games = int(steps[-1].get("totals", {}).get("games", 0)) if steps else 0
+        saved = asked = 0
+        sorters: Counter[str] = Counter()
+        unchanged = step != "freeze" or bool(state.freezes and state.freezes[-1].files == study.fingerprints())
+        if state.runs and state.runs[-1].measured and unchanged and step not in ("start", "end"):
+            labels = Labels(state)
+            saved = len(labels.saved)
+            asked = len(labels.items) if entry.get("more") else saved + len(labels.waiting)
+            if step in ("final", "release"):
+                sorters.update(row.get("by", "the author") for row in labels.saved.values())
+        ledger = rows(self.closed / "ledger.jsonl")
+        totals = Totals(planned, games, saved, asked, ledger[-1]["spent"] if ledger else 0)
+        self.publication.prepare(study, steps, entry, files, totals, sorters)
+
+    def preflight(self, step: str, *, reason: str = "", seen: str = "", by: str = "",
                   remote: str = "", number: int = 0) -> None:
         if step not in _STEPS:
             raise ValueError("Unexpected step")
         try:
-            if step == "check":
-                check_files(self.study)
             scan("reason", reason.encode())
             scan("seen", seen.encode())
+            scan("--by", by.encode())
             scan("remote", remote.encode(), remote=True)
             self.resume()
             if self.root.exists() and any(self.root.iterdir()):
@@ -173,13 +233,13 @@ class Trail:
                 self._restore(tip)
             if self.blind:
                 previous = self.root / f"freeze-{number - 1}" if step == "freeze" else None
-                check_blind(self.study, reason, seen, previous)
+                check_blind(self.study, previous, reason=reason, seen=seen, by=by)
         except (OSError, UnicodeError, subprocess.CalledProcessError):
             raise Refusal("SECRET", "Cannot check the trail.") from None
 
     def record(self, step: str, *, reason: str = "", seen: str = "", remote: str = "",
                number: int = 0, reports: dict[str, bytes] | None = None,
-               accepted: set[str] | None = None) -> bool:
+               accepted: set[str] | None = None, games: int | None = None, more: bool = False) -> bool:
         """Record the step locally and return whether the push arrived."""
         self.preflight(step, reason=reason, seen=seen, remote=remote, number=number)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -196,9 +256,18 @@ class Trail:
         stamp = now()
         entry: Json = dict(step=step, time=stamp, reason=reason, seen=seen, fingerprints=hashes,
                            delayed=delayed.exists())
+        if more:
+            entry["more"] = True
         message = f"{step} {stamp[:13]}:00 UTC"
         scan("commit message", message.encode())
         try:
+            if "proofs.jsonl" in hashes:
+                # The trail itself records which notes have already travelled, even after a retry.
+                sent = {note["seq"] for row in rows(self.root / "steps.jsonl") for note in row.get("notes", [])}
+                notes = [{k: row[k] for k in ("seq", "step", "note")}
+                         for row in rows(self.closed / "proofs.jsonl") if "note" in row and row["seq"] not in sent]
+                if notes:
+                    entry["notes"] = notes
             additions = self._payload(step, number)
             if reports:
                 additions.update(reports)
@@ -209,8 +278,6 @@ class Trail:
                 check_answers(additions, key, accepted or set())
                 if accepted:
                     entry["accepted"] = sorted(accepted)
-            additions["steps.jsonl"] = (json.dumps(entry) + "\n").encode()
-            scan("steps.jsonl", additions["steps.jsonl"])
             if self.interrupted == step or (step == "release" and delayed.exists()):
                 same_remote = not remote or self._git("remote", "get-url", "origin") == (
                     str(Path(remote).resolve()) if Path(remote).exists() else remote)
@@ -219,7 +286,10 @@ class Trail:
                                 if k != "steps.jsonl")):
                     if not delayed.exists():
                         return True
-                    additions.clear()  # Resend the saved step without appending it again.
+                    return self._commit(entry, message, {}, remote, number)
+            self._prepare(entry, additions, games)
+            additions["steps.jsonl"] = (json.dumps(entry) + "\n").encode()
+            scan("steps.jsonl", additions["steps.jsonl"])
         except (OSError, ValueError, LookupError, TypeError, AttributeError, csv.Error, StopIteration):
             raise Refusal("SECRET", "Cannot check the files for this step.") from None
         if "calls.jsonl" in additions:
@@ -235,17 +305,13 @@ class Trail:
         last = json.loads(self._bytes("cat-file", "blob", f"{commit}:steps.jsonl").splitlines()[-1])
         return all(last.get(k) == v for k, v in entry.items() if k not in ("time", "delayed"))
 
-    def _accepted_freeze(self, remote: str, branch: str, refs: list[str]) -> str:
-        # Only the destination of this push can confirm one of our own commits.
-        if not refs:
-            return ""
+    def _remote_tip(self, remote: str, branch: str) -> str | None:
+        """An empty tip means a missing branch. None means the remote did not answer."""
         try:
             tip = self._git("ls-remote", "--refs", "--", remote, branch).split()
         except subprocess.CalledProcessError:
-            return ""
-        if len(tip) == 2 and tip[1] == branch and any(ref.endswith("/" + tip[0]) for ref in refs):
-            return tip[0]
-        return ""
+            return None
+        return tip[0] if len(tip) == 2 and tip[1] == branch else ""
 
     def _commit(self, entry: Json, message: str, additions: dict[str, bytes],
                 remote: str, number: int) -> bool:
@@ -265,7 +331,11 @@ class Trail:
         if refs and not number:
             prefix = _freeze_refs(self._git("remote", "get-url", "origin"))
             refs = [ref for ref in refs if ref.startswith(prefix)]
-        accepted = self._accepted_freeze(remote, branch, refs)
+        accepted = ""
+        if refs:
+            tip = self._remote_tip(remote, branch)
+            if tip and any(ref.endswith("/" + tip) for ref in refs):
+                accepted = tip
         if not additions and not accepted:
             return self._push(parent, remote, branch, False, refs)
         # A rejected freeze must leave the previous tip and files untouched.
@@ -273,6 +343,9 @@ class Trail:
             index = str(Path(temp).resolve() / "index")
             if parent:
                 self._git("read-tree", parent, index=index)
+            if step in ("freeze", "start") and (self.root / "report.json").exists():
+                stale = [*RESULT_FILES, "calls.jsonl", "salt.txt", *(p.name for p in self.root.glob("seed-*.txt"))]
+                self._git("update-index", "--force-remove", "--", *stale, index=index)
             if number and (self.root / f"freeze-{number}").exists():
                 # A stop can leave a committed freeze before the study adopted its number.
                 names = self._bytes("ls-files", "-z", "--", f"freeze-{number}/")
@@ -319,11 +392,14 @@ class Trail:
             self._git("update-ref", "-d", ref)
         return True
 
-    def arrived(self, number: int) -> bool:
+    def arrived(self, number: int) -> bool | None:
+        """An unreachable remote tells us nothing about the freeze."""
         try:
             freeze = (self.closed / f"freeze-{number}.sha").read_text()
             branch = self._git("symbolic-ref", "HEAD")
-            remote = self._git("ls-remote", "--exit-code", "origin", branch).split()[0]
+            remote = self._remote_tip("origin", branch)
+            if not remote:
+                return None if remote is None else False
             self._git("merge-base", "--is-ancestor", freeze, remote)
             return True
         except (OSError, subprocess.CalledProcessError):

@@ -1,6 +1,7 @@
 """One journal for tested turns and helper calls, including recovery after a kill."""
 
 import json
+import re
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -25,7 +26,10 @@ def provider(name: str, study: Study) -> Provider:
     if name == "inspect:mockllm/model":
         from .inspect_mock import InspectMock
         return Provider(InspectMock(study).reply)
-    raise Refusal("NO_REAL_PROVIDER", "Use a fake Python file or Inspect mockllm.")
+    if name == "anthropic":
+        from .anthropic_provider import AnthropicProvider
+        return Provider(AnthropicProvider(study).reply)
+    raise Refusal("NO_REAL_PROVIDER", "Use a fake Python file, Inspect mockllm or anthropic.")
 
 
 def messages(prompt: str, answer: str | None = None, followup: str = "") -> list[Json]:
@@ -46,14 +50,27 @@ def verify_turn(study: Study, row: Json, planned: list[Json]) -> None:
             raise Refusal("SETTINGS_DIFFER", "The model or its settings changed.")
 
 
+def pending_calls(events: list[Json]) -> list[Json]:
+    last = {row["call_id"]: row for row in events}
+    return [row for row in last.values() if row["event"] in ("sent", "unknown")]
+
+
+_BLOCK = re.compile(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.DOTALL | re.IGNORECASE)
+
+
+class NeedsCall(Exception):
+    """Stop a read-only replay just before the first new request."""
+
+
 class Calls:
-    def __init__(self, study: Study, state: State, transport: Provider) -> None:
+    def __init__(self, study: Study, state: State, transport: Provider | None) -> None:
         self.study = study
         self.transport = transport
         self.run = state.runs[-1].number
-        self.revision = state.runs[-1].helper_revision or state.runs[-1].freeze
+        self.revision = state.runs[-1].revision
         self.path = state.closed / "calls.jsonl"
-        self.ledger = Ledger(state.closed / "ledger.jsonl", Decimal(str(study.plan["money"]["ceiling"])))
+        self.ledger = Ledger(state.closed / "ledger.jsonl", Decimal(str(study.plan["money"]["ceiling"])),
+                             preview=transport is None)
         self.events = rows(self.path)
         self.last = {row["call_id"]: row for row in self.events}
         self.sent = {row["call_id"]: row for row in self.events if row["event"] == "sent"}
@@ -70,6 +87,9 @@ class Calls:
     def _receive(self, call: Json, attempt: int, response: Json) -> Json:
         key = call["call_id"]
         status = response["status"]
+        if status == "stopped":
+            self._log(call, attempt, "error")
+            raise Refusal("PROVIDER_STOPPED", f"{call['role']}: {response['reason']} Check access and settings.")
         if status != "ok":
             return self._log(call, attempt, status)
         incoming = response.get("tokens_in", 0)
@@ -86,30 +106,35 @@ class Calls:
         self.ledger.spend(key, amount)
         return row
 
-    def recover(self) -> None:
-        # Each answered event is written immediately before its matching spend.
-        answers = [row for row in self.events if row["event"] == "answered"]
-        for answer in answers[self.ledger.payments:]:
-            self.ledger.spend(answer["call_id"], Decimal(str(answer["cost"])))
+    def recover(self, give_up: str = "") -> None:
+        # A kill can separate the journal entry from its matching spend.
+        charges = [row for row in self.events if "cost" in row]
+        for charge in charges[self.ledger.payments:]:
+            self.ledger.spend(charge["call_id"], Decimal(str(charge["cost"])))
 
-        pending = False
-        for key, row in self.last.items():
-            if row["event"] not in ("sent", "unknown"):
-                continue
-            sent = self.sent[key]
+        unresolved = []
+        for row in pending_calls(self.events):
+            sent = self.sent[row["call_id"]]
             call = {k: sent[k] for k in ("call_id", "record_id", "role", "turn", "messages",
                                           "model", "company", "settings")}
             try:
-                lookup = self.transport.lookup
+                lookup = self.transport.lookup if self.transport else None
                 reply = lookup(deepcopy(call), row["attempt"]) if lookup else None
             except Exception:
                 reply = None
             if reply is None or reply["status"] == "unknown":
-                pending = True
+                unresolved.append(sent)
             else:
                 self._receive(call, row["attempt"], reply)
-        if pending:
+        if unresolved and not give_up:
             raise Refusal("PENDING", "Some previous requests still have no known outcome.")
+        for sent in unresolved:
+            amount = Decimal(str(sent["max_cost"])) if "max_cost" in sent else self._bound(sent)
+            self._log(sent, sent["attempt"], "given_up", cost=float(amount), reason=give_up)
+            self.ledger.spend(sent["call_id"], amount)
+
+    def _bound(self, call: Json) -> Decimal:
+        return maximum(self.study, call["role"], "".join(m["content"] for m in call["messages"]))
 
     def key(self, record: str, role: str, turn: int) -> str:
         suffix = "" if role == "tested" else f":{self.revision}"
@@ -141,7 +166,7 @@ class Calls:
         planned = dict(messages=conversation, model=model["model"], company=model["company"],
                        settings=model["settings"])
         call = dict(record_id=record, call_id=key, role=role, turn=turn, **planned)
-        bound = maximum(self.study, role, "".join(m["content"] for m in conversation))
+        bound = self._bound(call)
         row = self.last.get(key)
         while True:
             if row and row["event"] == "answered":
@@ -151,7 +176,9 @@ class Calls:
                 # Audit each helper answer before a retry can hide its identity.
                 verify_turn(self.study, row, conversation)
                 try:
-                    parsed = json.loads(row["text"])
+                    text = row["text"]
+                    block = _BLOCK.fullmatch(text.strip()) if isinstance(text, str) else None
+                    parsed = json.loads(block[1] if block else text)
                     if isinstance(parsed, dict) and valid(parsed):
                         self.ledger.reduce(key)
                         return parsed
@@ -163,8 +190,10 @@ class Calls:
             if attempt > tries:
                 self.ledger.reduce(key)
                 return None
+            if self.transport is None:
+                raise NeedsCall
             self.ledger.reduce(key, bound * (tries + 1 - attempt))
-            self.sent[key] = self._log(call, attempt, "sent", **planned)
+            self.sent[key] = self._log(call, attempt, "sent", max_cost=float(bound), **planned)
             try:
                 response = self.transport.reply(deepcopy(call), attempt)
             except Exception:

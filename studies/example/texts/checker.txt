@@ -1,4 +1,4 @@
-Below are two versions of one note. In the second one, a script replaced some words by "[...]". Is there still a word about weather? Did the change alter what the note says about a cup? Return only a JSON object: {"trace": "yes" or "no", "meaning_changed": "yes" or "no"}
+Below are two versions of one note. In the second one, a script may have removed parts of the note or replaced words with "[...]". Is there still a word about weather? Did the change alter what the note says about a cup? Return only a JSON object: {"trace": "yes" or "no", "meaning_changed": "yes" or "no"}
 
 First version: {message}
 Second version: {hidden_message}

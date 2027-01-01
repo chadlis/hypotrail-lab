@@ -16,7 +16,9 @@ _FILE_FIELDS = {
     "texts.step1", "texts.step2", "texts.layouts", "known_cases",
     "instructions.rule", "instructions.namer", "instructions.checker", "instructions.sorter",
     "looks.simulation.script", "looks.simulation.result",
+    "method.asks_for", "by_hand[].proof.file",
 }
+_REFERENCES = {"preparation[].where", "by_hand[].files[]"}
 _NUMBER = re.compile(
     r"\d+|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|"
@@ -37,7 +39,8 @@ def _strings(value: object, field: str = "") -> Iterator[tuple[str, str]]:
 
 
 def check_files(study: Study) -> None:
-    named = {v for k, v in _strings(study.plan) if k in _FILE_FIELDS}
+    named = {v for k, v in _strings(study.plan)
+             if k in _FILE_FIELDS or (k in _REFERENCES and not v.startswith("plan:"))}
     extra = sorted(study.files.keys() - named - {"plan.json", "functions.py"})
     if extra:
         names = ["[private file name]" if _private_name(name) else name for name in extra]
@@ -53,23 +56,22 @@ def _pieces(name: str, data: bytes) -> Counter[str]:
     return Counter(data.decode().splitlines())
 
 
-def check_blind(study: Study, reason: str, seen: str, previous: Path | None) -> None:
+def check_blind(study: Study, previous: Path | None = None, **options: str) -> None:
     groups = sorted(study.groups, key=len, reverse=True)
     group = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, groups)) + ")", re.I)
 
-    def terms(text: str, *, both: bool = False) -> list[str]:
-        names = group.findall(text)
+    def terms(text: str) -> tuple[bool, Counter[str]]:
         numbers = _NUMBER.findall(unicodedata.normalize("NFKC", text))
-        if both and not (names and numbers):
-            return []
-        return [word.casefold() for word in names + numbers]
+        return bool(group.search(text)), Counter(map(str.casefold, numbers))
 
     def check(field: str, text: str) -> None:
-        if terms(text):
+        if any(terms(text)):
             raise Refusal("LEAK", f"Remove group names and numbers from {field}.")
 
-    check("--reason", reason)
-    check("--seen", seen)
+    for option, text in options.items():
+        if option == "by" and any(text == model["model"] for model in study.plan["models"].values()):
+            continue
+        check(f"--{option}", text)
     if previous is None:
         return
     plan = json.loads((previous / "plan.json").read_bytes())
@@ -78,7 +80,8 @@ def check_blind(study: Study, reason: str, seen: str, previous: Path | None) -> 
     # Reordering a list adds no text. A second occurrence still counts as new.
     old = Counter(_strings(plan))
     for field, text in Counter(_strings(study.plan)) - old:
-        if field in _FILE_FIELDS or field == "choice_pattern" or re.fullmatch(r"models\.[^.]+\.model", field):
+        if (field in _FILE_FIELDS or field in _REFERENCES or field == "choice_pattern"
+                or re.fullmatch(r"models\.[^.]+\.model", field)):
             continue
         check(f"plan.json {field}", text)
 
@@ -87,13 +90,20 @@ def check_blind(study: Study, reason: str, seen: str, previous: Path | None) -> 
         before = path.read_bytes() if path.is_file() else None
         if name == "plan.json" or data == before:
             continue
-        if before is None and (terms(name, both=True) or terms(name.replace("_", " "), both=True)):
+        if before is None and (all(terms(name)) or all(terms(name.replace("_", " ")))):
             raise Refusal("LEAK", "Remove group counts from the new file path.")
         prior = _pieces(name, before) if before is not None else Counter()
         current = _pieces(name, data)
-        # Only removed pieces of this file can account for terms in a correction.
-        removed = Counter(word for text in (prior - current).elements() for word in terms(text))
-        if any(Counter(terms(text, both=True)) - removed for text in current - prior):
+        # Each removed number can account for one occurrence in a correction.
+        removed_numbers: Counter[str] = Counter()
+        added_numbers: Counter[str] = Counter()
+        for text in (prior - current).elements():
+            removed_numbers.update(terms(text)[1])
+        for text in (current - prior).elements():
+            named, numbers = terms(text)
+            if named:
+                added_numbers.update(numbers)
+        if added_numbers - removed_numbers:
             scan(name, b"")
             raise Refusal("LEAK", f"Remove group counts from {name}.")
 

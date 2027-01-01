@@ -26,10 +26,15 @@ def test_busy_until_killed(tmp_path: Path, command: str) -> None:
         try:
             assert process.stdout and select([process.stdout], [], [], 10)[0]
             line = process.stdout.readline().strip()
-            assert line == "ready" if command == "run" else line.isdigit()
+            if command == "run":
+                assert line == "ready"
+            else:
+                assert line == "Some words about the hidden topic may be missing."
+                assert process.stdout.readline().strip().isdigit()
             head = git(t.remote, "rev-parse", "HEAD")
             closed = t.work / "closed"
             before = {p: p.read_bytes() for p in closed.iterdir() if p.is_file()}
+            t.cli("next", expect="BUSY")
             result = subprocess.run(other, text=True, capture_output=True, timeout=5)
             assert result.returncode == 3 and json.loads(result.stdout)["code"] == "BUSY"
             assert git(t.remote, "rev-parse", "HEAD") == head

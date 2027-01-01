@@ -11,13 +11,18 @@ def git(repo: Path, *args: str) -> str:
 
 
 class Trial:
-    def __init__(self, base: Path) -> None:
+    def __init__(self, base: Path, *, guided: bool = False) -> None:
         self.study = base / "study"
         self.work = base / "work"
         self.remote = base / "remote.git"
         self.provider = "fake:tests/fake.py"
         shutil.copytree(Path("studies/example"), self.study)
         self.plan: dict[str, Any] = json.loads((self.study / "plan.json").read_text())
+        if not guided:
+            self.plan.update(method="none", preparation=[], by_hand=[])
+            for name in ("practice.json", "requirements.json"):
+                (self.study / name).unlink()
+            self.save()
         subprocess.run(["git", "init", "--bare", "-q", self.remote], check=True)
 
     def small(self) -> None:
@@ -44,7 +49,7 @@ class Trial:
         assert result.stdout, result.stderr
         response: dict[str, Any] = json.loads(result.stdout.splitlines()[-1])
         assert response["code"] == expect, (result.stdout, result.stderr)
-        success = expect in {"DONE", "SHOWN", "SAVED", "NOTHING_TO_SORT", "FINISHED", "SORT_MORE"}
+        success = expect in {"DONE", "NEXT", "SHOWN", "SAVED", "NOTHING_TO_SORT", "FINISHED", "SORT_MORE"}
         assert result.returncode == (0 if success else 4 if expect == "STOPPED" else 3)
         assert response["ok"] is success
         return response

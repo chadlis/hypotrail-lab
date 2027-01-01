@@ -6,8 +6,8 @@ from tests.support import Trial
 
 
 @pytest.mark.parametrize(("problem", "expected", "blind"), [
-    ("trace", "[...]. [...]! If I said red, sunny. 4 not cup.", True),
-    ("meaning_changed", "Rain. [...]! If I said red, sunny. 4 not cup.", True),
+    ("trace", "If I said red, sunny. 4 not cup.", True),
+    ("meaning_changed", "Rain. If I said red, sunny. 4 not cup.", True),
     ("persistent", "Rain. Snow! If I said red, sunny. 4 not cup.", False),
     ("unreadable", "Rain. Snow! If I said red, sunny. 4 not cup.", False),
 ])
@@ -32,7 +32,7 @@ def reply(call, attempt):
     if role == "namer":
         if turn == 2:
             text = call["messages"][0]["content"]
-            assert ("[...]" in text) == (problem == "trace")
+            assert ("Rain." not in text) == (problem == "trace")
         names = ["Ra", "in", "sunny", "4", "not", "cup", "red", "wind"] if turn == 1 else ["Snow"]
         return dict(normal(call, attempt), text=json.dumps(dict(words=names)))
     if role == "checker":

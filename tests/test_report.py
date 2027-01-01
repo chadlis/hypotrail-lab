@@ -45,7 +45,8 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
     t.cli("report", "--look", "--second", str(bad), expect="PROGRAMS_DISAGREE")
     t.cli("label", "--show", expect="NOTHING_TO_SORT")
     t.report("--look", "SORT_MORE")
-    assert not (t.work / "public").exists()
+    assert "There is no result yet" in (t.work / "public/README.md").read_text()
+    assert not (t.work / "public/report.json").exists()
     assert "report" not in git(t.remote, "ls-tree", "--name-only", "HEAD")
     t.report("--look", "LABELS_MISSING")
     t.labels("red", 34)
@@ -55,7 +56,8 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
     assert sum(r["pass"] == "again" for r in labels) == 6
     t.report("--look", "FINISHED")
     t.cli("report", "--final", expect="SECOND_PROGRAM_MISSING")
-    assert not (t.work / "public").exists()
+    assert "There is no result yet" in (t.work / "public/README.md").read_text()
+    assert not (t.work / "public/report.json").exists()
     t.report("--final")
     data = t.public()
     assert data["result"] == "not_found" and data["look"] == 2
@@ -66,11 +68,18 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
     assert sum(g["doubts"] for g in data["groups"].values()) == 1
     assert all(g["hand_checked"] == 24 and not g["hand_wrong"] for g in data["groups"].values())
     text = (t.work / "public" / "report.md").read_text()
-    assert text.startswith(data["sentence"]) and text.strip().endswith(t.plan["sentences"]["date"])
-    assert "The coin is under red." not in text
-    assert "Our gap ranged from 0 to 0. In the first cup study" in text
+    assert text.startswith("# " + t.plan["question"]) and text.strip().endswith(t.plan["sentences"]["date"])
+    assert data["sentence"] in text.split("## Results")[0]
+    scope = t.plan["cases_of_the_sentence"]["text"]
+    assert scope in text and "This result speaks about this case only." in text
+    concept = t.plan["concepts"][0]
+    assert any(all(concept[k] in line for k in ("word", "meaning", "source")) for line in text.splitlines())
+    assert text.count("The hand sample had only 0 wrong messages, so the agreement tells little about them.") == 2
+    # The same sentence occurs as an example in the required full plan.
+    assert "The coin is under red." not in text.split("## Annexes")[0]
+    assert "Our gap was 0.0 points. In the first cup study" in text
     assert "plain had 30 wrong out of 120" in text and "note had 6 wrong out of 120" in text
-    assert "a gap of 0.2." in text
+    assert "a gap of 20.0 points." in text
     assert data == json.loads(git(t.remote, "show", "HEAD:report.json"))
     assert not (t.work / "public" / "table.csv").exists()
     assert not (t.work / "trail" / "calls.jsonl").exists()
@@ -84,6 +93,8 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
 def test_no_earlier_study(tmp_path: Path) -> None:
     t = Trial(tmp_path)
     t.plan["earlier_study"] = None
+    t.plan["cases_of_the_sentence"] = {"scope": "several cases", "text": "Several invented games."}
+    t.plan["concepts"] = {"none": "No terms need defining."}
     t.small()
     t.start()
     t.run()
@@ -93,7 +104,9 @@ def test_no_earlier_study(tmp_path: Path) -> None:
     t.labels("red", 6)
     t.report("--look", "FINISHED")
     t.report("--final")
-    assert "Our gap ranged from 0 to 0.\n\n" in (t.work / "public/report.md").read_text()
+    text = (t.work / "public/report.md").read_text()
+    assert "Our gap was 0.0 points.\n\n" in text
+    assert "Several invented games." in text and "this case only" not in text
 
 
 def test_first_look_and_new_run(tmp_path: Path) -> None:
@@ -129,6 +142,9 @@ def reply(call, attempt):
     t.report("--look", "FINISHED")
     t.report("--final")
     data = t.public()
+    text = (t.work / "public/report.md").read_text()
+    assert text.count("so the agreement tells little") == 1
+    assert "note. The hand sample had only 0 wrong messages" in text
     assert data["look"] == 1 and data["result"] == "found"
     assert data["gap_range"] == [1, 1]
     assert data["low"] == pytest.approx(1 - 1.96 * sqrt(1 / 30))
@@ -167,7 +183,7 @@ def test_changed_words_groups_and_numbers(tmp_path: Path) -> None:
     data = t.public()
     assert set(data["groups"]) == {"alpha", "beta"}
     assert data["low"] == pytest.approx(-1.5 * sqrt(74 / 38**3))
-    assert "a gap of -0.075." in (t.work / "public" / "report.md").read_text()
+    assert "a gap of -7.5 points." in (t.work / "public" / "report.md").read_text()
 
 
 @pytest.mark.parametrize("limit", [0.5, 0.49])

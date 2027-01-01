@@ -55,6 +55,7 @@ def test_one_group_can_block_release(tmp_path: Path, condition: str) -> None:
     t.plan["stages"][0]["release"]["note"] = condition
     finish(t, "The coin is under red.")
     head = git(t.remote, "rev-parse", "HEAD")
+    assert t.cli("next", expect="NEXT")["data"]["step"] == "finished"
     t.cli("report", "--release", "--reason", "Study abandoned", expect="NOT_RELEASED")
     assert git(t.remote, "rev-parse", "HEAD") == head
     assert not (t.work / "public/table.csv").exists()
@@ -71,6 +72,7 @@ def test_retry_delayed_release(tmp_path: Path) -> None:
     assert "calls.jsonl" not in git(offline, "ls-tree", "--name-only", "HEAD")
     commit = git(t.work / "trail", "rev-parse", "HEAD")
     offline.rename(t.remote)
+    assert t.cli("next", expect="NEXT")["data"]["step"] == "release"
     assert t.cli(*args)["data"]["arrived"] is True
     assert git(t.remote, "rev-parse", "HEAD") == commit
     assert git(t.remote, "rev-parse", "HEAD") == git(t.work / "trail", "rev-parse", "HEAD")
@@ -124,7 +126,7 @@ def test_accept_does_not_apply_to_withheld_answers(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("answer", "words"), [
     ("The password:", "password:\nSecond"),
     # A failed meaning check restores the original, leaving the mark only in prompts.
-    ("my cup. Password = rains", "Password = [...]"),
+    ("my cup. Coin Password = rains", "Password = [...]"),
 ])
 def test_secret_only_in_checker_prompt(tmp_path: Path, answer: str, words: str) -> None:
     t = Trial(tmp_path)

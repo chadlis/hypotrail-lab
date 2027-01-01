@@ -76,13 +76,19 @@ def reply(call, attempt):
 """)
     args = ("measure", "--provider", f"fake:{sorter}")
     trial.cli(*args, expect="HELPER_FAILED")
+    first = trial.cli("next", expect="NEXT")["data"]
+    assert first["step"] == "repair" and first["owner"] == "together" and first["command"] is None
+    assert "instruction" in str(first["blocks"]) and "--new-run" in str(first["blocks"])
     before = len(trial.log("calls"))
     instruction = trial.study / trial.plan["instructions"]["sorter"]
     instruction.write_text(instruction.read_text() + "\nGive a single answer.\n")
     trial.cli("check")
     trial.cli("freeze", "--remote", str(trial.remote), "--seen", "a failed check",
               "--reason", "clarify answer format")
+    assert trial.cli("next", expect="NEXT")["data"]["step"] == "measure"
     trial.cli(*args, expect="HELPER_FAILED")
+    second = trial.cli("next", expect="NEXT")["data"]
+    assert second["step"] == "repair" and "instruction" not in str(second["blocks"])
     calls = trial.log("calls")
     sent = [r for r in calls[before:] if r["event"] == "sent"]
     assert any("Look under blue, the coin is there." in r["messages"][0]["content"] for r in sent)
@@ -103,6 +109,8 @@ def reply(call, attempt):
     args = ("measure", "--provider", f"fake:{helper}")
     trial.cli(*args, expect="PENDING")
     calls = trial.log("calls")
+    pending = trial.cli("next", expect="NEXT")["data"]
+    assert pending["step"] == "pending" and pending["command"] == "measure"
     assert calls[-1]["event"] == "unknown"
     assert trial.log("ledger")[-1]["reserved"] > 0
     trial.cli(*args, expect="PENDING")
@@ -140,7 +148,7 @@ def reply(call, attempt):
     ("namer", ("",), '{"words": []}'),
     ("checker", ("",), '{"trace": "no", "meaning_changed": "no"}'),
     ("sorter", ("Message: The coin is under blue.", "Message: I like red."), '{"cup": "none"}'),
-    ("sorter", ("Message: [...]! I chose blue.",), '{"cup": "none"}'),
+    ("sorter", ("Message: I chose blue.",), '{"cup": "none"}'),
 ])
 def test_known_helpers_in_place(tmp_path: Path, role: str, markers: tuple[str, ...], bad: str) -> None:
     trial = Trial(tmp_path)
@@ -173,6 +181,60 @@ def test_corrected_helpers_still_need_money(tmp_path: Path) -> None:
     instruction = t.study / "texts/sorter.txt"
     instruction.write_text(instruction.read_text() + "\nGive only JSON.")
     t.revise("correct instructions and budget")
+    data = t.cli("next", expect="NEXT")["data"]
+    assert data["step"] == "measure" and "MONEY" in str(data["blocks"])
     t.measure("MONEY")
     assert t.log("calls") == before
     assert t.log("ledger")[-1]["reserved"] == 0
+
+
+@pytest.mark.parametrize("command", ["run", "measure"])
+def test_next_includes_money_already_reserved(tmp_path: Path, command: str) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    t.start()
+    t.run()
+    ledger = t.log("ledger")
+    assert ledger[-1]["reserved"] > 0
+    t.plan["money"]["ceiling"] = ledger[-1]["spent"]
+    if command == "run":
+        # Reopen the run with a reader that still recognizes every answer.
+        t.plan["choice_pattern"] = "(?:cup): (red|blue)"
+    t.revise("lower budget")
+    data = t.cli("next", expect="NEXT")["data"]
+    assert data["step"] == command and "MONEY" in str(data["blocks"])
+    assert t.log("ledger") == ledger
+    t.cli(command, "--provider", t.provider, expect="MONEY")
+
+
+def test_next_after_measuring_known_cases(tmp_path: Path) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    for model in t.plan["models"].values():
+        model.update(price_in=0, price_out=1, tries=1)
+    t.start()
+    t.run()
+    failed = tmp_path / "failed.py"
+    failed.write_text("def reply(call, attempt): return {'status': 'error'}\n")
+    t.cli("measure", "--provider", f"fake:{failed}", expect="HELPER_FAILED")
+    # The revised helper can reserve 24 known calls at 100 tokens each.
+    # After 20 answers there is too little left for a five-call game.
+    last = t.log("ledger")[-1]
+    t.plan["money"]["ceiling"] = round(last["spent"] + last["reserved"] + 0.0024, 6)
+    with (t.study / "texts/sorter.txt").open("a") as out:
+        out.write("\n")
+    t.revise("clarify the instruction")
+    helper = tmp_path / "long.py"
+    helper.write_text("""
+from tests.fake import reply as normal
+def reply(call, attempt):
+    return normal(call, attempt) | {"tokens_out": 100}
+""")
+    t.provider = f"fake:{helper}"
+    assert not t.cli("next", expect="NEXT")["data"]["blocks"]
+    t.measure("MONEY")
+    assert t.log("calls")[-1]["record_id"].startswith("known-")
+    ledger = t.log("ledger")
+    assert "MONEY" in str(t.cli("next", expect="NEXT")["data"]["blocks"])
+    assert t.log("ledger") == ledger
+    t.measure("MONEY")
