@@ -46,10 +46,12 @@ def count(study: Study, state: State, labels: list[Json]) -> tuple[dict[str, Cou
         wrong = value in choices and value != chosen
         error = author.get("value") in choices and author["value"] != chosen
         blind = row.get("blind", False) and author.get("blind", True) and repeat.get("blind", True)
+        copied = row.get("copied_choice", False)
         metrics = dict(
             cut=key in cuts, model_wrong=wrong, model_hints=value in hints and hints[value] != chosen,
             model_failed=row.get("model_failed", False), not_blind=readable and not blind,
             with_mark=row.get("marks_hidden", False), words_removed=row.get("words_removed", False),
+            copied_choice=copied, hand_wrong_if_kept=error and not copied,
             hand_checked=bool(author), hand_wrong=error,
             added=first and wrong and not error, missed=first and error and not wrong,
             doubts=author.get("doubt", False) + repeat.get("doubt", False),
@@ -95,7 +97,9 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
     for group, counts in groups.items():
         fields = asdict(counts)
         if answer is None:
-            fields = {k: fields[k] for k in ("planned", "readable", "lost", "lost_reasons", "cut", "words_removed")}
+            keys = ("planned", "readable", "lost", "lost_reasons", "cut", "words_removed",
+                    "copied_choice", "hand_wrong_if_kept")
+            fields = {k: fields[k] for k in keys}
         totals[group] = fields
     reasons = [row["reason"] for row in rows(state.closed / "calls.jsonl") if row["event"] == "given_up"]
     data: Json = {
@@ -139,6 +143,9 @@ def markdown(study: Study, report: Json) -> str:
         if report["look"]:
             text += (f" The sorter marked {g['model_wrong']} wrong, found {g['model_hints']} "
                      f"hints of a different choice and failed {g['model_failed']} times. "
+                     f"A copied choice was removed from {g['copied_choice']} messages. "
+                     f"If the copied lines had been kept, {g['hand_wrong_if_kept']} hand labels would count "
+                     "as wrong, since a message announcing both choices announces neither. "
                      f"Sorting was not blind for {g['not_blind']} messages. "
                      f"{g['with_mark']} contained a hiding mark. "
                      f"The author checked {g['hand_checked']} messages and marked {g['hand_wrong']} wrong. "

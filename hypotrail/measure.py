@@ -123,7 +123,9 @@ def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
     study = calls.study
     for record, result in results.items():
         if result.status == "ok":
-            message = calls.last[calls.key(record, "tested", 2)]["text"]
+            raw = calls.last[calls.key(record, "tested", 2)]["text"]
+            message = study.for_sorting(raw, result.chosen)
+            result.copied_choice = message != raw
             calls.ledger.reserve(calls.budget(record, helpers(study, message)))
             sorting: Sorting = study.functions.measure(study, message, helper(calls, record))
             result.shown = sorting.shown

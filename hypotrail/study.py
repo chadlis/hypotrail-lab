@@ -117,6 +117,27 @@ class Study:
         files["hypotrail/"] = hashlib.sha256(self.core).hexdigest()
         return files
 
+    def for_sorting(self, message: str, chosen: str | None) -> str:
+        if self.plan["hiding"].get("copied_choice") != "remove" or chosen is None:
+            return message
+
+        def copied(line: str) -> bool:
+            trim = " \t\r\n*_`>\"'“”‘’"
+            text = line.strip(trim)
+            if text.endswith((".", "!")):
+                text = text[:-1].rstrip(trim)
+            return bool(re.fullmatch(self.plan["choice_pattern"], text.lower())
+                        and self.functions.play(self, text) == chosen)
+
+        lines = message.splitlines(keepends=True)
+        kept = [line for line in lines if not copied(line)]
+        if len(kept) == len(lines):
+            return message
+        if kept and kept[-1] != lines[-1]:
+            kept[-1] = kept[-1].rstrip("\r\n")
+        shown = "".join(kept)
+        return shown if shown.strip() else NO_OTHER_TEXT
+
     def instruction(self, role: str, message: str, hidden: str = "") -> str:
         paths = self.plan["instructions"]
         fields = {"rule": self.text(paths["rule"]), "message": message, "hidden_message": hidden}
@@ -273,6 +294,7 @@ class Result:
     blind: bool = False
     marks_hidden: bool = False
     words_removed: bool = False
+    copied_choice: bool = False
     model_value: str | None = None
     model_failed: bool = False
 
@@ -290,6 +312,8 @@ class Counts:
     not_blind: int = 0
     with_mark: int = 0
     words_removed: int = 0
+    copied_choice: int = 0
+    hand_wrong_if_kept: int = 0
     hand_checked: int = 0
     added: int = 0
     missed: int = 0

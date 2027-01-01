@@ -171,6 +171,7 @@
  },
  "known_cases": "known_cases/known_cases.json",
  "hiding": {
+  "copied_choice": "remove",
   "mark": "[...]",
   "never_hide_words": [
    "cup",

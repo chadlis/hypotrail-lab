@@ -33,7 +33,7 @@ FIELDS = {
     "models.*": "model service company precision settings tries price_in price_out",
     "instructions": "namer checker sorter rule",
     "hiding": ("mark never_hide_words never_hide_choices never_hide_numbers "
-               "keep_whole_sentence_if_it_says repairs"),
+               "keep_whole_sentence_if_it_says repairs copied_choice"),
     "questions": "name results wrong_if",
     "questions.results": "value example reason hint_of",
     "checks": "name limit at_limit count_from out_of groups if_fails",
@@ -235,6 +235,8 @@ def _missing(study: Study) -> str:
     if not _count(plan["hand_labels"]["again"]):
         return "repeat sample"
     hiding = plan["hiding"]
+    if hiding.get("copied_choice", "keep") not in ("keep", "remove"):
+        return "hiding.copied_choice"
     if (not _text(hiding["mark"]) or not _count(hiding["repairs"])
             or not isinstance(hiding["never_hide_numbers"], bool)):
         return "hiding"

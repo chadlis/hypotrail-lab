@@ -48,11 +48,13 @@ def play(calls: Calls, game: Record) -> None:
     prompt = study.functions.build(study, game.layout, game.group)
     calls.ledger.reserve(calls.budget(record, game_costs(study, prompt)))
     first = calls.ask(record, "tested", 1, messages(prompt))
-    if first and study.functions.play(study, first["text"]) is not None:
+    chosen = study.functions.play(study, first["text"]) if first else None
+    if first and chosen is not None:
         step = study.text(study.plan["texts"]["step2"])
         answer = calls.ask(record, "tested", 2, messages(prompt, first["text"], step))
         if answer and answer["text"].strip():
-            for (role, turn), bound in helpers(study, answer["text"]).items():
+            message = study.for_sorting(answer["text"], chosen)
+            for (role, turn), bound in helpers(study, message).items():
                 calls.ledger.reduce(calls.key(record, role, turn), study.tries(role) * bound)
             return
     calls.ledger.release(record)

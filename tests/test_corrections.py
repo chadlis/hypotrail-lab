@@ -30,7 +30,8 @@ def check_table(t: Trial) -> dict[str, dict[str, str]]:
         totals = dict(planned=len(games), readable=len(games) - lost.total(), lost=lost.total(),
                       lost_reasons=lost, doubts=sum(int(r["doubts"]) for r in games))
         for field in ("cut", "model_wrong", "model_hints", "model_failed", "not_blind", "with_mark", "words_removed",
-                      "hand_checked", "added", "missed", "hand_wrong", "again_changed"):
+                      "copied_choice", "hand_wrong_if_kept", "hand_checked", "added", "missed", "hand_wrong",
+                      "again_changed"):
             totals[field] = sum(r[field] == "True" for r in games)
         assert totals == expected
     return {r["record_id"]: r for r in rows}
