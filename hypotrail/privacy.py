@@ -60,15 +60,13 @@ def check_blind(study: Study, previous: Path | None = None, **options: str) -> N
     groups = sorted(study.groups, key=len, reverse=True)
     group = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, groups)) + ")", re.I)
 
-    def terms(text: str, *, both: bool = False) -> list[str]:
+    def terms(text: str) -> tuple[Counter[str], Counter[str]]:
         names = group.findall(text)
         numbers = _NUMBER.findall(unicodedata.normalize("NFKC", text))
-        if both and not (names and numbers):
-            return []
-        return [word.casefold() for word in names + numbers]
+        return Counter(map(str.casefold, names)), Counter(map(str.casefold, numbers))
 
     def check(field: str, text: str) -> None:
-        if terms(text):
+        if any(terms(text)):
             raise Refusal("LEAK", f"Remove group names and numbers from {field}.")
 
     for option, text in options.items():
@@ -91,15 +89,22 @@ def check_blind(study: Study, previous: Path | None = None, **options: str) -> N
         before = path.read_bytes() if path.is_file() else None
         if name == "plan.json" or data == before:
             continue
-        if before is None and (terms(name, both=True) or terms(name.replace("_", " "), both=True)):
+        if before is None and (all(terms(name)) or all(terms(name.replace("_", " ")))):
             raise Refusal("LEAK", "Remove group counts from the new file path.")
         prior = _pieces(name, before) if before is not None else Counter()
         current = _pieces(name, data)
         # Only removed pieces of this file can account for terms in a correction.
-        removed = Counter(word for text in (prior - current).elements() for word in terms(text))
-        if any(Counter(terms(text, both=True)) - removed for text in current - prior):
-            scan(name, b"")
-            raise Refusal("LEAK", f"Remove group counts from {name}.")
+        removed_names: Counter[str] = Counter()
+        removed_numbers: Counter[str] = Counter()
+        for text in (prior - current).elements():
+            names, numbers = terms(text)
+            removed_names.update(names)
+            removed_numbers.update(numbers)
+        for text in current - prior:
+            names, numbers = terms(text)
+            if names - removed_names and numbers - removed_numbers:
+                scan(name, b"")
+                raise Refusal("LEAK", f"Remove group counts from {name}.")
 
 
 _CREDENTIAL = re.compile(
