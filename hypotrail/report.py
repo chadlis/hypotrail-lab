@@ -3,7 +3,6 @@
 import csv
 import json
 import math
-import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -122,116 +121,6 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
     return data
 
 
-def markdown(study: Study, report: Json) -> str:
-    scope = study.plan["cases_of_the_sentence"]
-    lines = [report["sentence"], scope["text"]]
-    if scope["scope"] == "one case":
-        lines.append("This result speaks about this case only.")
-    concepts = study.plan["concepts"]
-    if isinstance(concepts, list):
-        for concept in concepts:
-            line = f"{concept['word']} — {concept['meaning']} ({concept['source']})"
-            lines.append(" ".join(line.splitlines()))
-    for name, g in report["groups"].items():
-        reasons = g["lost_reasons"]
-        text = (f"**{name}** — Of {g['planned']} games, {g['readable']} were readable and "
-                f"{g['lost']} were lost ({reasons.get('no_answer', 0)} without an answer, "
-                f"{reasons.get('no_choice', 0)} without a choice, "
-                f"{reasons.get('empty_message', 0)} with an empty message). "
-                f"Answers were cut in {g['cut']} games. "
-                f"Words were removed from {g['words_removed']} messages.")
-        if report["look"]:
-            text += (f" The sorter marked {g['model_wrong']} wrong, found {g['model_hints']} "
-                     f"hints of a different choice and failed {g['model_failed']} times. "
-                     f"A copied choice was removed from {g['copied_choice']} messages. "
-                     f"If the copied lines had been kept, {g['hand_wrong_if_kept']} hand labels would count "
-                     "as wrong, since a message announcing both choices announces neither. "
-                     f"Sorting was not blind for {g['not_blind']} messages. "
-                     f"{g['with_mark']} contained a hiding mark. "
-                     f"The author checked {g['hand_checked']} messages and marked {g['hand_wrong']} wrong. "
-                     f"In the first sample the sorter added {g['added']} errors and missed {g['missed']}. "
-                     f"The author marked {g['doubts']} doubts and changed {g['again_changed']} repeat labels.")
-            if g["hand_wrong"] < study.plan["hand_labels"]["few_yes"]:
-                text += (f" The hand sample had only {g['hand_wrong']} wrong messages, "
-                         "so the agreement tells little about them.")
-        lines.append(text)
-    if report["look"]:
-        gap = report["gap_range"]
-        lines.append(f"At look {report['look']} the {report['status']} interval was "
-                     f"[{report['low']:.8g}, {report['high']:.8g}]. "
-                     f"The first sample had {report['disagreements']} disagreements.")
-        for name, (low, high) in report["probability_of_a_drop"].items():
-            lines.append(f"The {name} prior gives a probability of a drop from {low:.8g} to {high:.8g}.")
-        earlier = study.plan["earlier_study"]
-        comparison = f"Our gap ranged from {gap[0]:.8g} to {gap[1]:.8g}."
-        if earlier is not None:
-            pair = study.plan["comparisons"][0]
-            x, y = pair["x"], pair["y"]
-            wrong_x, readable_x = earlier[x]
-            wrong_y, readable_y = earlier[y]
-            previous = wrong_x / readable_x - wrong_y / readable_y
-            comparison += (f" In {earlier['name']}, {x} had {wrong_x} wrong out of {readable_x} readable messages "
-                           f"and {y} had {wrong_y} wrong out of {readable_y}, a gap of {previous:.8g}.")
-        lines.append(comparison)
-        model = study.plan["models"]["sorter"]
-        checked = sum(g["hand_checked"] for g in report["groups"].values())
-        settings = ", ".join(f"{k} = {v}" for k, v in model["settings"].items())
-        lines.append(f"{model['model']} sorted the messages with {settings}. "
-                     f"The author checked {checked} messages by hand.")
-    else:
-        lines.append(f"The {report['status']} comparison stopped before sorting. "
-                     "There is no interval or probability estimate.")
-    prediction = study.plan["prediction"]["text"]
-    lines.append("No prediction was given." if prediction == "none given" else f"The prediction was {prediction}")
-    for freeze in report["freezes"]:
-        changes = ", ".join(freeze["changes"]) or "no changes"
-        reason = freeze["reason"] or "initial plan"
-        lines.append(f"Freeze {freeze['number']} — {changes} ({reason}). Already seen — {freeze['seen']}")
-    for earlier in report["earlier_results"]:
-        text = f"Freeze {earlier['freeze']}"
-        if earlier["look"]:
-            text += (f", look {earlier['look']}, gave {earlier['result']} "
-                     f"with interval [{earlier['low']:.8g}, {earlier['high']:.8g}].")
-        else:
-            text += " gave too_many_lost before sorting."
-        lines.append(text)
-    for run in report["runs"]:
-        status = "counts" if run["counts"] else "does not count"
-        lines.append(f"Run {run['number']} {status} ({run['reason'] or 'initial run'}).")
-    total = report["given_up"]
-    if total:
-        reasons = ", ".join(report["give_up_reasons"])
-        calls = "call" if total == 1 else "calls"
-        lines.append(f"The author gave up {total} {calls} at maximum cost ({reasons}).")
-    else:
-        lines.append("The author gave up no calls.")
-    if report["first_helper_test_failed"]:
-        lines.append("The first helper test failed.")
-    lines.append("Choice, transport and copy checks passed. " +
-                 ("Loss, helper and independent calculation checks passed." if report["look"]
-                  else "The loss check failed. Helper checks were skipped."))
-    if report["look"]:
-        sample = sum(study.plan["hand_labels"]["first"].values())
-        if report["disagreements"] / sample > study.limit("disagreement"):
-            lines.append("Disagreement exceeded the limit at the first look.")
-        else:
-            lines.append("Disagreement stayed within the limit at the first look.")
-    if not study.publish_answers:
-        lines.append("Raw answers are not published.")
-    for step in report["by_hand"]:
-        if step["kind"] == "word":
-            lines.append(f"{step['name']}: the author said it was done, on {step['time'][:10]}.")
-        elif step["kind"] == "examples":
-            lines.append(f"{step['name']}: the author answered {step['answers']} examples before seeing "
-                         f"the answers, {step['as_expected']} as expected.")
-        elif step["time"] is None:
-            lines.append(f"{step['name']}: the report has no number for this step.")
-        else:
-            lines.append(f"{step['name']}: the author's own number is the same as the report's.")
-    lines.append(study.plan["sentences"]["date"])
-    return "\n\n".join(lines) + "\n"
-
-
 def make_table(state: State, table: list[Json]) -> None:
     fields = list(dict.fromkeys(field for row in table for field in row))
     with (state.closed / "table.csv").open("w", newline="") as file:
@@ -242,7 +131,6 @@ def make_table(state: State, table: list[Json]) -> None:
 
 def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
            reason: str, second: Path | None, accepted: set[str]) -> tuple[str, str, Json]:
-    public = state.closed.parent / "public"
     if release:
         if not state.runs or not state.runs[-1].final:
             raise Refusal("NOT_RELEASED", "Finish the report before release.")
@@ -254,12 +142,8 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
         trail.preflight("release", reason=reason)
         data = trail.final_report()
         steps = Proofs(study, state, data).summary()
-        data["by_hand"] = steps
-        reports = {"by_hand.json": (json.dumps(steps, indent=2) + "\n").encode(),
-                   "report.md": markdown(study, data).encode()}
+        reports = {"by_hand.json": (json.dumps(steps, indent=2) + "\n").encode()}
         arrived = trail.record("release", reason=reason, accepted=accepted, reports=reports)
-        for name in ("table.csv", *reports):
-            shutil.copyfile(trail.root / name, public / name)
         state.runs[-1].released = arrived
         state.save()
         message = "Table released." if arrived else "The release did not arrive. Repeat this command to retry."
@@ -293,7 +177,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     if not run.history or run.history[-1] != result:
         run.history.append(result)
     if answer and not final:
-        trail.record("look")
+        trail.record("look", more=answer.decision == "sort_more")
         run.decision = answer.decision
         run.look = answer.look
         state.save()
@@ -302,13 +186,9 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
         return "FINISHED", "Ready for the final report.", {}
 
     data = summary(study, state, groups, answer)
-    reports = {"report.json": (json.dumps(data, indent=2) + "\n").encode(),
-               "report.md": markdown(study, data).encode()}
+    reports = {"report.json": (json.dumps(data, indent=2) + "\n").encode()}
     trail.record("final", reports=reports)
     make_table(state, table)
-    public.mkdir(exist_ok=True)
-    for name, content in reports.items():
-        (public / name).write_bytes(content)
     run.final = True
     run.released = False
     run.published_result = data["result"]

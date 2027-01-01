@@ -14,6 +14,18 @@ Follow the owner of the current step.
 - **together** — Prepare the step, show the author what you propose, and
   wait for an explicit yes before doing it.
 
-During hand sorting, never open `closed`.
+Use `public/README.md` to explain progress. During sorting, never open
+`closed`, infer the group from missing words or suggest a label. If
+another sorter supplies labels, record their name with `label --by`.
+Leave the choice of sorter to the author.
+
+The PDF updates when a sample finishes. If the command reports that the
+PDF was not made, use the Markdown report. A PDF warning alone is no
+reason to repeat a paid step. For a pending call, explain the maximum
+cost of `--give-up` and wait for the author's decision.
+
+Read the limits with the author after the final report. Before agreeing
+to release, check whether the plan publishes raw answers. In that case
+the report will also quote the messages marked wrong by hand.
 
 If a command refuses, explain why in simple words. Never go around it.

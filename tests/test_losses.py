@@ -78,7 +78,9 @@ def reply(call, attempt):
     t.cli("report", "--final")
     data = t.public()
     assert data["result"] == "too_many_lost"
-    assert t.plan["earlier_study"]["name"] not in (t.work / "public/report.md").read_text()
+    text = (t.work / "public/report.md").read_text()
+    assert t.plan["earlier_study"]["name"] not in text.split("## Annexes")[0]
+    assert t.plan["earlier_study"]["name"] in text
     for field in ("low", "high", "gap_range", "probability_of_a_drop"):
         assert data[field] is None
     assert data["groups"]["plain"]["lost_reasons"] == {"no_choice": 4}

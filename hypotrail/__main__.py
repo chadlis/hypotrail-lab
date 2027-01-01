@@ -35,9 +35,8 @@ def check_plan(root: Path, state: State) -> tuple[Study, Json]:
         raise Refusal("PLAN_INCOMPLETE", "A required study file or plan field is missing or unreadable.") from None
 
 
-def check(root: Path, state: State) -> tuple[str, str, Json]:
-    study, data = check_plan(root, state)
-    Trail(state.closed.parent, study).record("check")
+def check(study: Study, state: State, trail: Trail, data: Json) -> tuple[str, str, Json]:
+    trail.record("check")
     state.checked = study.fingerprints()
     state.save()
     message = "Study checked."
@@ -99,6 +98,8 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
     (state.closed / f"seed-{number}.txt").write_text(str(seed))
     (state.closed / "plan.json").write_bytes(study.files["plan.json"])
     state.freezes.append(Freeze(number, args.reason, args.seen, files, changes))
+    if state.runs:
+        state.runs[-1].final = state.runs[-1].released = False
     if state.runs and changes:
         run = state.runs[-1]
         paths = study.plan["instructions"]
@@ -113,7 +114,7 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
         # A new seed alone must not grant a retry on the helper cases.
         if {"instructions", *paths.values()}.intersection(changes):
             run.helper_revision = number
-        run.measured = run.final = False
+        run.measured = False
         run.decision, run.look = "", 0
         if run.failure == "TOO_MANY_LOST":
             run.failure = ""
@@ -123,23 +124,37 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
 
 def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
     state = State.load(args.work)
-    if args.command == "check":
-        return check(args.study, state)
-    if args.command == "next":
-        name = args.show if args.show is not None else args.done
+    estimate_data: Json = {}
+    if args.command in ("check", "next"):
         try:
-            study, _ = check_plan(args.study, state)
+            study, estimate_data = check_plan(args.study, state)
         except Refusal as error:
-            if name is not None:
-                raise
-            return broken_plan(error)
-        return guide(study, state, name, args.show is not None, args.note, args.number, args.value)
-    if args.command == "freeze":
+            if args.command == "next" and args.show is None and args.done is None:
+                return broken_plan(error)
+            raise
+    elif args.command == "freeze":
         study = Study(args.study, state.checked, "NOT_CHECKED")
     elif not state.freezes:
         raise Refusal("NOT_FROZEN", "Freeze the study first.")
     else:
         study = Study(args.study, state.freezes[-1].files)
+    private = args.command != "next" and (args.reason or args.seen or getattr(args, "by", ""))
+    trail = Trail(args.work, study, blind=bool(private) and state.blind())
+    trail.recover(state)
+    if args.command == "check":
+        result = check(study, state, trail, estimate_data)
+    elif args.command == "next":
+        name = args.show if args.show is not None else args.done
+        result = guide(study, state, name, args.show is not None, args.note, args.number, args.value)
+    else:
+        result = advance(args, study, state, trail)
+    code, message, data = result
+    if trail.publication.warning:
+        message += " " + trail.publication.warning
+    return code, message, data
+
+
+def advance(args: argparse.Namespace, study: Study, state: State, trail: Trail) -> tuple[str, str, Json]:
     if args.command in ("run", "measure") and args.give_up:
         if not args.reason:
             raise Refusal("REASON_MISSING", "Give a reason to abandon pending calls.")
@@ -152,8 +167,6 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
         missing = Proofs(study, state).missing(before)
         if missing:
             raise Refusal("STEP_MISSING", " ".join(f"{s['name']}: {s['do']}" for s in missing))
-    trail = Trail(args.work, study, blind=bool(args.reason or args.seen) and state.blind())
-    trail.resume()
     if args.command == "freeze":
         return freeze(args, study, state, trail)
     if args.command == "run":
@@ -162,7 +175,7 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
     if args.command == "measure":
         return measure(study, state, trail, args.provider, args.reason if args.give_up else "")
     if args.command == "label":
-        return label(study, state, trail, args.show, args.number, args.value, args.doubt)
+        return label(study, state, trail, args.show, args.number, args.value, args.doubt, args.by)
     return report(study, state, trail, args.final, args.release, args.reason, args.second, set(args.accept))
 
 
@@ -211,6 +224,8 @@ def arguments() -> argparse.Namespace:
         sub = commands.add_parser(command, parents=[paths, options], allow_abbrev=False)
         if command in ("run", "measure"):
             sub.add_argument("--give-up", action="store_true")
+        if command == "label":
+            sub.add_argument("--by", type=str.strip, default="")
     args = parser.parse_args()
     if not hasattr(args, "study") or not hasattr(args, "work"):
         raise Refusal("BAD_ARGUMENT", "Give both --study and --work.")

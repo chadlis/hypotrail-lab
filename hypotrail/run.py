@@ -92,6 +92,9 @@ def plan_run(calls: Calls, state: State) -> tuple[list[Record], list[Record], di
 
 def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
               reason: str, stop_after: int | None, give_up: bool = False) -> tuple[str, str, Json]:
+    if trail.interrupted == "stop" and stop_after is not None:
+        trail.record("stop")
+        return "STOPPED", "Stopped between games.", {}
     previous = state.runs[-1] if state.runs else None
     # Retrying the same --new-run resumes the number already assigned to it.
     if new and previous and previous.number > 1 and not previous.finished and previous.reason == reason:
@@ -119,23 +122,26 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
         state.save()
     for game in missing:
         append(state.closed / "records.jsonl", asdict(game))
+    planned = len(study.groups) * study.stage["layouts"] * study.stage["repeats"]
+    finished = planned - len(remaining)
     if remaining:
-        trail.record("start", reason=reason)
+        trail.record("start", reason=reason, games=finished)
     calls.ledger.reserve(known)
     pending = False
     for played, game in enumerate(remaining):
         if stop_after is not None and played >= stop_after:
-            trail.record("stop")
+            trail.record("stop", games=finished)
             return "STOPPED", "Stopped between games.", {}
         try:
             play(calls, game)
+            finished += 1
         except Refusal as error:
             if error.code != "PENDING":
                 raise
             pending = True
     if pending:
         raise Refusal("PENDING", "Some requests need a lookup before the run can end.")
-    trail.record("end")
+    trail.record("end", games=planned)
     state.runs[-1].finished = True
     state.save()
     return "DONE", "Run finished.", {}

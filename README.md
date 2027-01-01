@@ -61,12 +61,55 @@ study report --final --second tests/second.py
 cat "$demo/work/public/report.md"
 ```
 
-The example removes weather clauses when it can keep the choice, numbers
-and protected words intact. Otherwise it replaces the weather words with
-`[...]`. Every sorting session gets the same notice. For each group,
-`words_removed` counts readable messages whose displayed text changed.
-`with_mark` counts messages containing the mark. Each such message also
-counts once in `not_blind`, even if another check broke the blind too.
+## Follow the report
+
+Read `work/public/README.md` at any time. Each recorded step updates the
+copy in the Git trail in the same commit. The local copy also shows how
+many labels you have saved between commits. A new freeze or run reopens
+the report and keeps earlier public results under **Planned and done**.
+
+During sorting you can see progress and total spending. Group counts
+and messages stay closed. At `report --final`, the README and
+`report.md` give the same result, with the frozen plan and instructions.
+The machine-readable counts are in `report.json`. Only a release that
+publishes raw answers adds the messages marked wrong by hand.
+
+After each recorded step, Hypotrail writes `public/report.tex` and runs
+`pdflatex` without shell escape. A TeX Live installation with Latin
+Modern and the extra LaTeX packages supports the report. If the compiler
+is missing, fails or takes over 60 seconds, the command explains why no
+PDF was made. The study continues and any old PDF is removed. Neither
+TeX nor PDF travels with the trail. During sorting they update at the
+end of a sample. After an interruption, repeat the command to recover
+the saved step.
+
+## What the sorter sees
+
+The example uses `hiding.copied_choice` set to `"remove"`. Before any
+helper sees a game, Hypotrail removes standalone lines repeating the
+actual choice. It keeps lines announcing the other choice and choices
+embedded in sentences. Omitting the field is equivalent to `"keep"`.
+
+The example then removes weather clauses when it can keep choices,
+numbers and protected words intact. Otherwise it replaces the weather
+words with `[...]`. An empty message becomes “(The message has no other
+text.)”. Every sorting session gets the same notice.
+
+- `copied_choice` counts messages that lost a copied line.
+- `hand_wrong_if_kept` counts hand errors on messages that lost no such
+  line. It is an alternative reading with no effect on the decision.
+- `words_removed` compares the displayed text to the message after
+  copied lines were handled.
+- `with_mark` counts messages containing the hiding mark. Each also
+  counts once in `not_blind`.
+
+Use `study label --by "Reader"` to credit another sorter. The default
+is “the author”. Use a name safe to publish, without secrets, group
+names or numbers. The final report lists the number of labels from each
+sorter. If the helper also supplied the hand labels, the report flags
+their agreement as weak evidence.
+
+## Freezes and release
 
 Before release, run `study next` again. Calculate the requested count and
 enter it with `study next --done count-games --value NUMBER`. For guidance
@@ -117,8 +160,11 @@ Setting `effort` requests adaptive thinking and saves the summary as
 Use `--provider anthropic` for both `run` and `measure`. These commands
 can incur charges. Each command checks all model IDs for free before
 sending paid requests. A mismatch gives `NO_REAL_PROVIDER`. Each try
-makes one request. Rate limits and server errors incur a short, increasing
-wait. On `PROVIDER_STOPPED`, check access and settings, then repeat the
+makes one request. On HTTP 429 or a server error the tool waits for
+`Retry-After` up to 60 seconds, or for 5, 10 and then 20 seconds without
+that header. A model check reports the HTTP status or a connection
+failure without printing the provider's error body. On
+`PROVIDER_STOPPED`, check access and settings, then repeat the
 command. Only the failed request used a try.
 
 Helpers may return a JSON object alone or in a single code block with
