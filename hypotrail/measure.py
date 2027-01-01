@@ -6,7 +6,7 @@ from itertools import groupby
 from .calls import Calls, messages, provider, verify_turn
 from .cost import Case, helper_cases, helpers
 from .labels import sample
-from .shorten import Ask, valid_short, words
+from .shorten import Ask, folded, valid_short, words
 from .study import Json, Record, Refusal, Result, Run, Sorting, State, Study, append, normalize
 from .trail import Trail
 
@@ -97,8 +97,8 @@ def known_correct(calls: Calls, case: Case) -> bool:
     if case.role == "shortener":
         short = answer["short"]
         kept = set(words(short))
-        return (example["keep"].casefold() in short.casefold()
-                and all(word.casefold() not in kept for word in example["hide"]))
+        return (folded(example["keep"]) in folded(short)
+                and all(folded(word) not in kept for word in example["hide"]))
     if case.role == "guesser":
         return bool(answer["group"] == example["answer"])
     if case.role == "sorter":

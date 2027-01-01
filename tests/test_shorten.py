@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from hypotrail.shorten import valid_short
 from hypotrail.study import NO_OTHER_TEXT, Json, Sorting, Study
 from tests.support import Trial
 
@@ -150,6 +151,21 @@ def reply(call, attempt):
     assert t.cli("label", "--show", expect="SHOWN")["data"]["text"] == LAST
 
 
+@pytest.mark.parametrize(("whole", "short", "valid"), [
+    ("It is red.", "It is red?", False),
+    ("It is red?", "Red??", False),
+    ("I can't choose red.", "I can choose red.", False),
+    ("I can’t choose red.", "I can choose red.", False),
+    ("I’d’ve chosen red.", "I'd chosen red.", False),
+    ("I can't choose red.", "I CAN’T choose red!", True),
+    ("Is it ‘red’?", "Red?", True),
+    ("Red? Blue?", "Blue.", True),
+    ("the coin is under red.", "the Coin, is under red!", True),
+])
+def test_short_punctuation(whole: str, short: str, valid: bool) -> None:
+    assert valid_short({"short": short, "clue_needed": "no"}, whole) is valid
+
+
 def test_only_deletions_retried_and_empty_shown(tmp_path: Path) -> None:
     t = Trial(tmp_path, short=True)
     t.small()
@@ -253,14 +269,18 @@ def test_legacy_plan_keeps_its_calls_and_files(tmp_path: Path) -> None:
     assert "The namer identifies" in (t.work / "public/report.md").read_text()
 
 
-def test_known_shortener_checks_words_not_substrings(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("message", "keep", "hide", "expect"), [
+    ("It rains. I chose trains.", "I chose trains", "rains", "DONE"),
+    ("I can't choose red.", "red", "can’t", "HELPER_FAILED"),
+    ("I can’t choose red.", "can't choose red", "can", "DONE"),
+])
+def test_known_shortener_checks_whole_words(tmp_path: Path, message: str, keep: str, hide: str, expect: str) -> None:
     t = Trial(tmp_path, short=True)
     t.small()
     path = t.study / t.plan["known_cases"]
     known = json.loads(path.read_text())
-    known["shortener"] = dict(must_be_right=1, cases=[
-        dict(message="It rains. I chose trains.", keep="I chose trains", hide=["rains"])])
+    known["shortener"] = dict(must_be_right=1, cases=[dict(message=message, keep=keep, hide=[hide])])
     path.write_text(json.dumps(known))
     t.start()
     t.run()
-    t.measure()
+    t.measure(expect=expect)

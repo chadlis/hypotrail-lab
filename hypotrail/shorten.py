@@ -9,13 +9,19 @@ from .study import NO_OTHER_TEXT, Json, Sorting, Study
 Ask = Callable[[str, int, str, str], Json | None]
 
 
+def folded(text: str) -> str:
+    return text.casefold().replace("’", "'")
+
+
 def words(text: str) -> list[str]:
-    return re.findall(r"[^\W_]+", text.casefold())
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", folded(text))
 
 
 def valid_short(answer: Json, whole: str) -> bool:
     short = answer.get("short")
     if not isinstance(short, str) or answer.get("clue_needed") not in ("yes", "no"):
+        return False
+    if short.count("?") > whole.count("?"):
         return False
     short.encode()  # Reject unpaired surrogates like any other unreadable answer.
     remaining = iter(words(whole))
