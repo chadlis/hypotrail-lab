@@ -1,0 +1,192 @@
+import argparse
+import fcntl
+import json
+import os
+import secrets
+from contextlib import ExitStack
+from copy import copy
+from pathlib import Path
+from typing import NoReturn
+
+from .cost import estimate
+from .labels import label
+from .measure import measure
+from .report import report
+from .run import run_games
+from .study import Freeze, Json, Refusal, State, Study, require_no
+from .trail import Trail
+from .validation import open_fields, validate
+
+
+def check(root: Path, state: State) -> tuple[str, str, Json]:
+    try:
+        study = Study(root)
+        require_no(validate(study))
+        data = estimate(study, bool(state.runs and state.runs[-1].helper_failures))
+    except (OSError, ValueError, LookupError, TypeError, ArithmeticError, AttributeError,
+            SyntaxError, ImportError, NameError, StopIteration):
+        raise Refusal("PLAN_INCOMPLETE", "A required study file or plan field is missing or unreadable.") from None
+    Trail(state.closed.parent, study).record("check")
+    state.checked = study.fingerprints()
+    state.save()
+    message = "Study checked."
+    if study.plan["choice_pattern"] is None:
+        message += " Skipped known choices while choice_pattern is open."
+    ceiling = study.plan["money"]["ceiling"]
+    if ceiling is not None and data["highest_cost"] is not None and data["highest_cost"] > ceiling:
+        message += " The highest cost is above the ceiling."
+    return "DONE", message, data
+
+
+def choice_correction(study: Study, previous: Path) -> bool:
+    """Only added cases and their threshold may accompany a reader fix."""
+    old = json.loads((previous / study.plan["known_cases"]).read_text())
+    choices = study.known["choices"]
+    before = old["choices"]
+    cases = choices["cases"]
+    threshold = choices["must_be_right"]
+    old["choices"] = before | {"cases": cases, "must_be_right": threshold}
+    if old != study.known or threshold < before["must_be_right"]:
+        return False
+    added = cases.copy()
+    for case in before["cases"]:
+        if case not in added:
+            return False
+        added.remove(case)
+    if not added:
+        return False
+
+    original = copy(study)
+    original.plan = json.loads((previous / "plan.json").read_text())
+    play = study.functions.play
+    return (all(play(study, c["text"]) == c["choice"] for c in cases)
+            and any(play(original, c["text"]) != c["choice"] for c in cases))
+
+
+def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -> tuple[str, str, Json]:
+    files = study.fingerprints()
+    problems = []
+    if fields := open_fields(study):
+        problems.append(("OPEN_FIELD", ", ".join(fields)))
+    if not args.seen:
+        problems.append(("SEEN_MISSING", "Say what you have already seen."))
+    if state.freezes and not args.reason:
+        problems.append(("REASON_MISSING", "Give a reason for another freeze."))
+    require_no(problems)
+    number = len(state.freezes) + 1
+    changes: list[str] = []
+    if state.freezes:
+        previous = state.freezes[-1].files
+        changes = sorted(k.rstrip("/") for k in files.keys() | previous.keys()
+                         if files.get(k) != previous.get(k))
+        if "plan.json" in changes:
+            old = json.loads((state.closed / "plan.json").read_text())
+            changes.remove("plan.json")
+            changes += sorted(k for k in old.keys() | study.plan.keys() if old.get(k) != study.plan.get(k))
+    trail.record("freeze", reason=args.reason, seen=args.seen, remote=args.remote, number=number)
+    seed = args.seed if args.seed is not None else secrets.randbits(128)
+    (state.closed / f"seed-{number}.txt").write_text(str(seed))
+    (state.closed / "plan.json").write_bytes(study.files["plan.json"])
+    state.freezes.append(Freeze(number, args.reason, args.seen, files, changes))
+    if state.runs and changes:
+        run = state.runs[-1]
+        paths = study.plan["instructions"]
+        helpers = {paths[role] for role in ("namer", "checker", "sorter")} - {paths["rule"]}
+        helper_fix = (run.first_helper_test_failed and run.helper_failures == [run.helper_revision or run.freeze]
+                      and set(changes) <= helpers)
+        reader_fix = (set(changes) == {"choice_pattern", study.plan["known_cases"]}
+                      and choice_correction(study, trail.root / f"freeze-{number - 1}"))
+        run.exploratory |= not (reader_fix or helper_fix)
+        if "choice_pattern" in changes:
+            run.finished = False
+        # A new seed alone must not grant a retry on the helper cases.
+        if {"instructions", *paths.values()}.intersection(changes):
+            run.helper_revision = number
+        run.measured = run.final = False
+        run.decision, run.look = "", 0
+        if run.failure == "TOO_MANY_LOST":
+            run.failure = ""
+    state.save()
+    return "DONE", "Study frozen.", {"freeze": f"freeze-{number}"}
+
+
+def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
+    state = State.load(args.work)
+    if args.command == "check":
+        return check(args.study, state)
+    if args.command == "freeze":
+        study = Study(args.study, state.checked, "NOT_CHECKED")
+    elif not state.freezes:
+        raise Refusal("NOT_FROZEN", "Freeze the study first.")
+    else:
+        study = Study(args.study, state.freezes[-1].files)
+    trail = Trail(args.work, study, blind=bool(args.reason or args.seen) and state.blind())
+    trail.resume()
+    if args.command == "freeze":
+        return freeze(args, study, state, trail)
+    if args.command == "run":
+        return run_games(study, state, trail, args.provider, args.new_run, args.reason, args.stop_after)
+    if args.command == "measure":
+        return measure(study, state, trail, args.provider)
+    if args.command == "label":
+        return label(study, state, trail, args.show, args.number, args.value, args.doubt)
+    return report(study, state, trail, args.final, args.release, args.reason, args.second, set(args.accept))
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        # The parser's own error may include a private argument value.
+        if message.partition(":")[0].endswith("--number"):
+            raise Refusal("WRONG_NUMBER", "Give an integer after --number.")
+        raise Refusal("BAD_ARGUMENT", "Check the command and options with --help.")
+
+
+def main() -> int:
+    parser = Parser(prog="python -m hypotrail", allow_abbrev=False)
+    parser.add_argument("command", choices=("check", "freeze", "run", "measure", "label", "report"))
+    parser.add_argument("--study", required=True, type=Path)
+    parser.add_argument("--work", required=True, type=Path)
+    parser.add_argument("--remote", default="")
+    parser.add_argument("--seen", type=str.strip, default="")
+    parser.add_argument("--reason", type=str.strip, default="")
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--provider", default="")
+    parser.add_argument("--stop-after", type=int)
+    parser.add_argument("--new-run", action="store_true")
+    parser.add_argument("--show", action="store_true")
+    parser.add_argument("--number", type=int)
+    parser.add_argument("--value")
+    parser.add_argument("--doubt", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--look", action="store_true")
+    mode.add_argument("--final", action="store_true")
+    mode.add_argument("--release", action="store_true")
+    parser.add_argument("--second", type=Path)
+    parser.add_argument("--accept", action="append", default=[], metavar="FINGERPRINT")
+    # Lock the directory itself. A competing command cannot even repair a journal.
+    with ExitStack() as stack:
+        try:
+            args = parser.parse_args()
+            if args.accept and not (args.command == "report" and args.release):
+                raise Refusal("BAD_ARGUMENT", "--accept is only for report --release.")
+            try:
+                args.work.mkdir(parents=True, exist_ok=True)
+                directory = os.open(args.work, os.O_RDONLY | os.O_DIRECTORY)
+            except OSError:
+                raise Refusal("BAD_ARGUMENT", "Give a usable directory for --work.") from None
+            stack.callback(os.close, directory)
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Refusal("BUSY", "Another command is using this work folder.") from None
+            code, message, data = execute(args)
+            status = 4 if code == "STOPPED" else 0
+        except Refusal as error:
+            code, message, data = error.code, str(error), error.data
+            status = 3
+        print(json.dumps({"ok": status == 0, "code": code, "message": message, "data": data}), flush=True)
+        return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

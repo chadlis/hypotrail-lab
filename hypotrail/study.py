@@ -1,0 +1,285 @@
+import ast
+import hashlib
+import json
+import re
+import sys
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+Json = dict[str, Any]
+
+
+class Refusal(Exception):
+    def __init__(self, code: str, message: str, data: Json | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data or {}
+
+
+def require_no(problems: list[tuple[str, str]]) -> None:
+    if problems:
+        raise Refusal(problems[0][0], " ".join(f"{code} {why}" for code, why in problems))
+
+
+def _check_imports(source: bytes) -> None:
+    allowed = (sys.stdlib_module_names | {"hypotrail"}) - {"importlib"}
+    dynamic = {"importlib", "__import__"}
+    for node in ast.walk(ast.parse(source, filename="functions.py")):
+        if isinstance(node, ast.Import):
+            blocked = any(item.name.partition(".")[0] not in allowed for item in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            blocked = (node.level != 0 or (node.module or "").partition(".")[0] not in allowed
+                       or any(item.name in dynamic for item in node.names))
+        elif isinstance(node, ast.Name):
+            blocked = node.id in dynamic
+        elif isinstance(node, ast.Attribute):
+            blocked = node.attr in dynamic
+        else:
+            continue
+        if blocked:
+            raise Refusal("IMPORT_NOT_FROZEN", f"Unsupported import in functions.py at line {node.lineno}.")
+
+
+def load_python(path: Path, source: bytes) -> ModuleType:
+    # Read the checked source directly. Timestamp-based bytecode may be stale.
+    module = ModuleType(path.stem)
+    module.__file__ = str(path)
+    sys.modules[path.stem] = module
+    exec(compile(source, str(path), "exec"), module.__dict__)
+    return module
+
+
+def normalize(text: str) -> str:
+    words = " ".join(text.casefold().split())
+    return "never." if words == "never ." else words
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Study:
+    def __init__(self, root: Path, expected: dict[str, str] | None = None,
+                 mismatch: str = "FILE_CHANGED") -> None:
+        self.root = root
+        self.files = {
+            p.relative_to(root).as_posix(): p.read_bytes()
+            for p in sorted(root.rglob("*"))
+            if not {".git", "__pycache__"}.intersection(p.parts)
+            and p.is_file() and p.name != ".DS_Store" and not p.name.endswith(".pyc")
+        }
+        package = Path(__file__).parent
+        sources = {p.relative_to(package.parent).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in sorted(package.rglob("*.py")) if p.is_file()}
+        version = f"{sys.version_info.major}.{sys.version_info.minor}"
+        self.core = json.dumps({"python": version, "files": sources}, indent=2).encode()
+        if expected is not None and (not expected or self.fingerprints() != expected):
+            raise Refusal(mismatch, "Study or Hypotrail changed. Check and freeze again.")
+        self.plan: Json = json.loads(self.files["plan.json"])
+        self.stage: Json = self.plan["stages"][0]
+        self.groups: list[str] = self.stage["groups"]
+        self.known: Json = json.loads(self.files[self.plan["known_cases"]])
+        self.layouts: list[Json] = json.loads(self.files[self.plan["texts"]["layouts"]])
+        _check_imports(self.files["functions.py"])
+        self.functions = load_python(root / "functions.py", self.files["functions.py"])
+
+    def text(self, path: str) -> str:
+        return self.files[path].decode()
+
+    @property
+    def publish_answers(self) -> bool:
+        return normalize(self.plan["publication"]["raw_answers"]) == "with the full table"
+
+    @property
+    def results(self) -> list[Json]:
+        question = self.plan["comparisons"][0]["question"]
+        values: list[Json] = next(q["results"] for q in self.plan["questions"] if q["name"] == question)
+        return values
+
+    def tries(self, role: str) -> int:
+        return int(self.plan["models"][role]["tries"])
+
+    def limit(self, name: str) -> float:
+        return float(next(c["limit"] for c in self.plan["checks"] if c["name"] == name))
+
+    def fingerprints(self) -> dict[str, str]:
+        files = {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()}
+        # A trailing slash keeps this key distinct from any study file.
+        files["hypotrail/"] = hashlib.sha256(self.core).hexdigest()
+        return files
+
+    def instruction(self, role: str, message: str, hidden: str = "") -> str:
+        paths = self.plan["instructions"]
+        fields = {"rule": self.text(paths["rule"]), "message": message, "hidden_message": hidden}
+        return re.sub(r"{(rule|message|hidden_message)}", lambda m: fields[m[1]], self.text(paths[role]))
+
+
+@dataclass
+class Freeze:
+    number: int
+    reason: str
+    seen: str
+    files: dict[str, str]
+    changes: list[str]
+
+
+@dataclass
+class Run:
+    number: int
+    reason: str
+    freeze: int
+    finished: bool = False
+    measured: bool = False
+    failure: str = ""
+    exploratory: bool = False
+    decision: str = ""
+    look: int = 0
+    final: bool = False
+    published_result: str = ""
+    history: list[Json] = field(default_factory=list)
+    first_helper_test_failed: bool = False
+    helper_failures: list[int] = field(default_factory=list)
+    helper_revision: int = 0
+
+
+@dataclass
+class State:
+    closed: Path
+    checked: dict[str, str] = field(default_factory=dict)
+    freezes: list[Freeze] = field(default_factory=list)
+    runs: list[Run] = field(default_factory=list)
+
+    @classmethod
+    def load(cls, work: Path) -> "State":
+        closed = work / "closed"
+        path = closed / "state.json"
+        if not path.exists():
+            return cls(closed)
+        for journal in closed.glob("*.jsonl"):
+            repair_tail(journal)
+        raw = json.loads(path.read_text())
+        raw["freezes"] = [Freeze(**f) for f in raw["freezes"]]
+        raw["runs"] = [Run(**r) for r in raw["runs"]]
+        return cls(closed, **raw)
+
+    def blind(self) -> bool:
+        calls = self.closed / "calls.jsonl"
+        if not self.runs or self.runs[-1].published_result or not calls.exists():
+            return False
+        with calls.open() as file:
+            return any(json.loads(line)["run"] == self.runs[-1].number for line in file)
+
+    def records(self) -> list["Record"]:
+        return [Record(**r) for r in rows(self.closed / "records.jsonl") if r["run"] == self.runs[-1].number]
+
+    def results(self) -> dict[str, "Result"]:
+        return {r["record_id"]: Result(**r) for r in rows(self.closed / "results.jsonl")
+                if r["run"] == self.runs[-1].number}
+
+    def save(self) -> None:
+        self.closed.mkdir(parents=True, mode=0o700, exist_ok=True)
+        self.closed.chmod(0o700)
+        raw = asdict(self)
+        del raw["closed"]
+        temp = self.closed / "state.tmp"
+        temp.write_text(json.dumps(raw))
+        temp.replace(self.closed / "state.json")
+
+
+def repair_tail(path: Path) -> None:
+    """Discard only an interrupted write. A complete object may lack just its newline."""
+    with path.open("r+b") as file:
+        size = file.seek(0, 2)
+        if not size:
+            return
+        file.seek(size - 1)
+        if file.read() == b"\n":
+            return
+        file.seek(0)
+        tail = deque(file, maxlen=1)[0]
+        try:
+            json.loads(tail)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            file.truncate(size - len(tail))
+        else:
+            file.write(b"\n")
+
+
+def rows(path: Path) -> list[Json]:
+    if not path.exists():
+        return []
+    with path.open() as file:
+        return [json.loads(line) for line in file]
+
+
+def append(path: Path, row: Json) -> None:
+    with path.open("a") as file:
+        file.write(json.dumps(row) + "\n")
+
+
+@dataclass(frozen=True)
+class Record:
+    record_id: str
+    run: int
+    stage: str
+    layout: int
+    group: str
+    repeat: int
+    order: int
+
+
+@dataclass(frozen=True)
+class Sorting:
+    shown: str
+    blind: bool
+    value: str | None = None
+    failed: bool = False
+
+
+@dataclass
+class Result:
+    record_id: str
+    run: int
+    status: str
+    lost_reason: str | None
+    chosen: str | None
+    shown: str = ""
+    blind: bool = False
+    marks_hidden: bool = False
+    model_value: str | None = None
+    model_failed: bool = False
+
+
+@dataclass
+class Counts:
+    planned: int
+    readable: int
+    lost: int
+    lost_reasons: dict[str, int]
+    cut: int
+    model_wrong: int = 0
+    model_hints: int = 0
+    model_failed: int = 0
+    not_blind: int = 0
+    with_mark: int = 0
+    hand_checked: int = 0
+    added: int = 0
+    missed: int = 0
+    hand_wrong: int = 0
+    doubts: int = 0
+    again_changed: int = 0
+
+
+@dataclass(frozen=True)
+class Decision:
+    look: int
+    decision: str
+    low: float
+    high: float
+    gap_range: list[float]
+    disagreements: int
+    probability_of_a_drop: dict[str, list[float]]
