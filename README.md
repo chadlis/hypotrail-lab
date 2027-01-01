@@ -71,8 +71,11 @@ the report and keeps earlier public results under **Planned and done**.
 During sorting you can see progress and total spending. Group counts
 and messages stay closed. At `report --final`, the README and
 `report.md` give the same result, with the frozen plan and instructions.
-The machine-readable counts are in `report.json`. Only a release that
-publishes raw answers adds the messages marked wrong by hand.
+The report shows rates as percentages and differences in percentage
+points. Use `report.json` for the unrounded numbers. The annex shows
+the first layout for each group in full, then lists changed lines by
+number. Layouts with a different line count appear in full. Only a
+release that publishes raw answers adds the messages marked wrong by hand.
 
 After each recorded step, Hypotrail writes `public/report.tex` and runs
 `pdflatex` without shell escape. A TeX Live installation with Latin

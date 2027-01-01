@@ -77,9 +77,9 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
     assert text.count("The hand sample had only 0 wrong messages, so the agreement tells little about them.") == 2
     # The same sentence occurs as an example in the required full plan.
     assert "The coin is under red." not in text.split("## Annexes")[0]
-    assert "Our gap ranged from 0 to 0. In the first cup study" in text
+    assert "Our gap was 0.0 points. In the first cup study" in text
     assert "plain had 30 wrong out of 120" in text and "note had 6 wrong out of 120" in text
-    assert "a gap of 0.2." in text
+    assert "a gap of 20.0 points." in text
     assert data == json.loads(git(t.remote, "show", "HEAD:report.json"))
     assert not (t.work / "public" / "table.csv").exists()
     assert not (t.work / "trail" / "calls.jsonl").exists()
@@ -105,7 +105,7 @@ def test_no_earlier_study(tmp_path: Path) -> None:
     t.report("--look", "FINISHED")
     t.report("--final")
     text = (t.work / "public/report.md").read_text()
-    assert "Our gap ranged from 0 to 0.\n\n" in text
+    assert "Our gap was 0.0 points.\n\n" in text
     assert "Several invented games." in text and "this case only" not in text
 
 
@@ -183,7 +183,7 @@ def test_changed_words_groups_and_numbers(tmp_path: Path) -> None:
     data = t.public()
     assert set(data["groups"]) == {"alpha", "beta"}
     assert data["low"] == pytest.approx(-1.5 * sqrt(74 / 38**3))
-    assert "a gap of -0.075." in (t.work / "public" / "report.md").read_text()
+    assert "a gap of -7.5 points." in (t.work / "public" / "report.md").read_text()
 
 
 @pytest.mark.parametrize("limit", [0.5, 0.49])

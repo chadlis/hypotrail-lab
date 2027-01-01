@@ -4,6 +4,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from .formatting import money, percent, probability, span
 from .study import Json, Study, normalize
 from .writers import Block, Box, Gap, Heading, Paragraph, Table
 
@@ -50,6 +51,10 @@ def _progress(steps: list[Json], totals: Totals) -> Box:
     return Box(lines)
 
 
+def _gap(report: Json) -> Gap:
+    return Gap(report["low"], report["high"], *report["gap_range"])
+
+
 def _outcome(pair: Json, report: Json) -> Box:
     lines = [report["sentence"]]
     if not report["look"]:
@@ -61,13 +66,12 @@ def _outcome(pair: Json, report: Json) -> Box:
     for name in (x, y):
         g = report["groups"][name]
         wrong, n = g["model_wrong" if first else "hand_wrong"], g["readable"]
-        lines.append(f"{name} — {wrong} wrong out of {n} readable games ({100 * wrong / n:.3g}%) {who}.")
-    a, b = report["gap_range"]
-    lines.append(f"Gap at look {report['look']} ({x} minus {y}) — {a:.8g} to {b:.8g}. "
-                 f"Interval — {report['low']:.8g} to {report['high']:.8g}.")
+        lines.append(f"{name} — {wrong} wrong out of {n} readable games ({percent(wrong / n)}%) {who}.")
+    gap = _gap(report)
+    lines.append(f"Gap at look {report['look']} ({x} minus {y}) — {gap.summary()}.")
     if report["result"] == "not_found":
         lines.append("This does not show that there is no effect. "
-                     f"The largest gap still possible in this interval is {report['high']:.8g}.")
+                     f"The largest gap still possible in this interval is {percent(gap.high)} points.")
     return Box(lines)
 
 
@@ -102,19 +106,22 @@ def _results(plan: Json, report: Json) -> Iterator[Block]:
     if not report["look"]:
         yield Paragraph(f"The {report['status']} comparison stopped before sorting.")
         return
-    gap = report["gap_range"]
-    yield Gap(report["low"], report["high"], *gap)
-    for name, (low, high) in report["probability_of_a_drop"].items():
-        yield Paragraph(f"The {name} prior gives a probability of a drop from {low:.8g} to {high:.8g}.")
+    gap = _gap(report)
+    yield gap
+    probabilities = report["probability_of_a_drop"]
+    if gap.start != gap.end or any(low != high for low, high in probabilities.values()):
+        yield Paragraph("Some games were lost. The ranges cover their possible outcomes.")
+    for name, (low, high) in probabilities.items():
+        yield Paragraph(f"Probability of a drop ({name} prior) — {span(low, high, probability)}.")
     earlier = plan["earlier_study"]
-    comparison = f"Our gap ranged from {gap[0]:.8g} to {gap[1]:.8g}."
+    comparison = f"Our gap was {span(gap.start, gap.end)} points."
     if earlier:
         pair = plan["comparisons"][0]
         x, y = pair["x"], pair["y"]
         wx, nx = earlier[x]
         wy, ny = earlier[y]
         comparison += (f" In {earlier['name']}, {x} had {wx} wrong out of {nx} readable messages "
-                       f"and {y} had {wy} wrong out of {ny}, a gap of {wx / nx - wy / ny:.8g}.")
+                       f"and {y} had {wy} wrong out of {ny}, a gap of {percent(wx / nx - wy / ny)} points.")
     yield Paragraph(comparison)
     for name, g in groups.items():
         if g["words_removed"]:
@@ -194,7 +201,7 @@ def _comparison(study: Study, steps: list[Json], totals: Totals, report: Json | 
     first = sum(plan["hand_labels"]["first"].values())
     add("Hand labels", totals.asked or first, totals.labels)
     ceiling = plan["money"]["ceiling"]
-    add("Money", f"At most {ceiling}" if ceiling is not None else "Open", f"{totals.spent:.10g} spent")
+    add("Money", f"At most {money(ceiling)}" if ceiling is not None else "Open", f"{money(totals.spent)} spent")
     if report:
         changes = [f for f in report["freezes"] if f["changes"]]
         add("Plan changes", "None", len(changes), bool(changes))
@@ -202,7 +209,7 @@ def _comparison(study: Study, steps: list[Json], totals: Totals, report: Json | 
         models = "\n".join(str(m["model"]) for m in plan["models"].values())
         add("Models", models, "Verified against the plan")
         lost = sum(g["lost"] for g in report["groups"].values())
-        add("Lost games", f"At most {study.limit('lost games'):.2%} per group", lost, not report["look"])
+        add("Lost games", f"At most {percent(study.limit('lost games'))}% per group", lost, not report["look"])
         if not sorters:
             add("Hand sorting", "the author", "Skipped", True)
         for name, count in sorters.items():
@@ -221,7 +228,7 @@ def _history(earlier: list[Json], report: Json | None) -> Iterator[Block]:
         text = f"Freeze {row['freeze']}"
         if row["look"]:
             text += (f", look {row['look']}, gave {row['result']} "
-                     f"with interval [{row['low']:.8g}, {row['high']:.8g}].")
+                     f"with interval {span(row['low'], row['high'])} points.")
         else:
             text += " gave too_many_lost before sorting."
         yield Paragraph(text)

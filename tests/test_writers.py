@@ -26,7 +26,8 @@ def test_both_writers_escape_untrusted_text() -> None:
     assert "https://" not in latex([Paragraph("https://a.com")])
     assert "[link](https://" not in tex and r"\input" not in tex and "^^5c" not in tex and "[U+1F600]" in tex
     assert all(c in tex for c in (r"\$", r"\%", r"\{", r"\&"))
-    assert all(number in md and number in tex for number in ("-0.2", "0.6", "0.1", "0.2"))
+    caption = "from 10.0 to 20.0 points, interval from -20.0 to 60.0"
+    assert caption in md and caption in tex
 
 
 def test_numbers_stay_legible_in_markdown() -> None:

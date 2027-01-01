@@ -10,6 +10,8 @@ from itertools import zip_longest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .formatting import span
+
 
 @dataclass(frozen=True)
 class Heading:
@@ -41,9 +43,11 @@ class Gap:
     start: float
     end: float
 
+    def summary(self) -> str:
+        return f"{span(self.start, self.end)} points, interval {span(self.low, self.high)}"
+
     def caption(self) -> str:
-        return (f"Gap from {self.start:.8g} to {self.end:.8g}. "
-                f"Interval from {self.low:.8g} to {self.high:.8g}. The reference line is at 0.")
+        return f"Gap — {self.summary()}. The reference line is at 0."
 
 
 Block = Heading | Paragraph | Box | Table | Gap
