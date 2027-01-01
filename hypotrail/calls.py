@@ -1,6 +1,7 @@
 """One journal for tested turns and helper calls, including recovery after a kill."""
 
 import json
+import re
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -52,6 +53,9 @@ def verify_turn(study: Study, row: Json, planned: list[Json]) -> None:
 def pending_calls(events: list[Json]) -> list[Json]:
     last = {row["call_id"]: row for row in events}
     return [row for row in last.values() if row["event"] in ("sent", "unknown")]
+
+
+_BLOCK = re.compile(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.DOTALL | re.IGNORECASE)
 
 
 class NeedsCall(Exception):
@@ -165,7 +169,9 @@ class Calls:
                 # Audit each helper answer before a retry can hide its identity.
                 verify_turn(self.study, row, conversation)
                 try:
-                    parsed = json.loads(row["text"])
+                    text = row["text"]
+                    block = _BLOCK.fullmatch(text.strip()) if isinstance(text, str) else None
+                    parsed = json.loads(block[1] if block else text)
                     if isinstance(parsed, dict) and valid(parsed):
                         self.ledger.reduce(key)
                         return parsed
