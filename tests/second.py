@@ -18,7 +18,8 @@ def calculate(closed: Path, study: Path, look: int) -> dict[str, object]:
     records = rows("records.jsonl")
     run = max(r["run"] for r in records)
     results = {r["record_id"]: r for r in rows("results.jsonl") if r["run"] == run}
-    latest = {r["record_id"]: r for r in rows("labels.jsonl") if r["pass"] != "again"}
+    checks = rows("labels.jsonl") if (closed / "labels.jsonl").exists() else []
+    latest = {r["record_id"]: r for r in checks if r["pass"] != "again"}
     labels = {k: r["value"] for k, r in latest.items() if look == 2 or r["pass"] == "first"}
 
     def wrong(key: str, value: str) -> bool:
@@ -31,7 +32,11 @@ def calculate(closed: Path, study: Path, look: int) -> dict[str, object]:
         read = {key for key in games if results[key]["status"] == "ok"}
         hand = {key for key in read & labels.keys() if wrong(key, labels[key])}
         size = len(read)
-        if look == 1:
+        if "sorting" in plan:
+            level = plan["sorting"]["level"]
+            checked = {k for k in read if level == "all" or (level != "automatic" and results[k]["flags"])}
+            hand = (hand & checked) | {k for k in read - checked if wrong(k, results[k]["model_value"])}
+        if look == 1 and "sorting" not in plan:
             model = {key for key in read if wrong(key, results[key]["model_value"])}
             n = plan["hand_labels"]["first"][group]
             added = len((model & labels.keys()) - hand)
@@ -55,9 +60,11 @@ def calculate(closed: Path, study: Path, look: int) -> dict[str, object]:
     for (x, vx), (y, vy) in zip(cases[0], reversed(cases[1])):
         margin = plan["looks"]["z"] * sqrt(vx + vy)
         ends.extend([x - y - margin, x - y + margin])
-    limit = next(row["limit"] for row in plan["checks"] if row["name"] == "disagreement")
-    found = min(ends) > 0 and (look == 2 or disagreements / sample <= limit)
-    decision = "found" if found else "sort_more" if look == 1 else "not_found"
+    decision = "found" if min(ends) > 0 else "not_found"
+    if look == 1 and "sorting" not in plan:
+        limit = next(row["limit"] for row in plan["checks"] if row["name"] == "disagreement")
+        if min(ends) <= 0 or disagreements / sample > limit:
+            decision = "sort_more"
     return {"look": look, "decision": decision, "low": min(ends), "high": max(ends)}
 
 

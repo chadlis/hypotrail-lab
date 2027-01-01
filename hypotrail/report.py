@@ -16,6 +16,43 @@ from .study import Counts, Decision, Json, Refusal, State, Study, rows
 from .trail import Trail
 
 
+def _sorting_counts(study: Study, row: Json, author: Json, choices: set[str],
+                    wrong: bool, error: bool) -> dict[str, bool]:
+    """The table and the group totals use the same per-message contributions."""
+    level = study.plan["sorting"]["level"]
+    votes = row.pop("votes", {})
+    flags = row.pop("flags", [])
+    flagged = bool(flags)
+    checked = bool(author)
+    hand = checked and (flagged or level == "all")
+    rest = row.get("status") == "ok" and not flagged
+    counts = dict(main_wrong=error if hand else wrong, flagged=flagged,
+                  unflagged=rest, unflagged_wrong=rest and wrong,
+                  flagged_checked=flagged and checked,
+                  flagged_changed=flagged and checked and author["value"] != row["model_value"],
+                  flagged_added=flagged and checked and wrong and not error,
+                  flagged_missed=flagged and checked and error and not wrong)
+    for reason in ("low", "disagree", "failed", "changed"):
+        counts["flag_" + reason] = reason in flags
+    for role in study.sorters:
+        vote = votes.get(role) or {}
+        value = row[role + "_value"] = vote.get("value")
+        row[role + "_confidence"] = vote.get("confidence")
+        counts[role + "_wrong"] = value in choices and value != row["chosen"]
+        counts[role + "_failed"] = role in votes and not vote
+    if "sorter_3" in study.sorters:
+        third = bool(votes.get("sorter_3"))
+        counts.update(third_read="sorter_3" in votes,
+                      third_changed=third and row["sorter_value"] != row["sorter_3_value"],
+                      third_added=third and counts["sorter_wrong"] and not wrong,
+                      third_missed=third and wrong and not counts["sorter_wrong"])
+    if level == "all":
+        counts["agreed"] = checked and author["value"] == row["model_value"]
+    if level == "random":
+        counts.update(random_checked=rest and checked, random_mistakes=rest and checked and wrong != error)
+    return counts
+
+
 def count(study: Study, state: State, labels: list[Json]) -> tuple[dict[str, Counts], list[Json]]:
     """Sum the same per-game contributions that go into the table."""
     games = rows(state.closed / "records.jsonl")
@@ -33,6 +70,7 @@ def count(study: Study, state: State, labels: list[Json]) -> tuple[dict[str, Cou
     hints = {r["value"]: r["hint_of"] for r in study.results if "hint_of" in r}
     choices = set(study.plan["choices"]) - hints.keys()
     totals = {name: Counter[str]() for name in study.groups}
+    checks = {name: Counter[str]() for name in study.groups}
     losses = {name: Counter[str]() for name in study.groups}
     table = []
     for game in games:
@@ -68,6 +106,11 @@ def count(study: Study, state: State, labels: list[Json]) -> tuple[dict[str, Cou
         row.update(metrics, counts=game["run"] == current, blind=blind,
                    first=author.get("value") if first else None,
                    rest=author.get("value") if not first else None, again=repeat.get("value"))
+        if study.sorting:
+            audit = _sorting_counts(study, row, author, choices, wrong, error)
+            row.update(audit)
+            if row["counts"]:
+                checks[game["group"]].update(audit)
         table.append(row)
         if row["counts"]:
             group = game["group"]
@@ -77,7 +120,15 @@ def count(study: Study, state: State, labels: list[Json]) -> tuple[dict[str, Cou
             totals[group].update(metrics)
             if not readable:
                 losses[group][row["lost_reason"]] += 1
-    return {g: Counts(lost_reasons=dict(losses[g]), **totals[g]) for g in study.groups}, table
+    groups = {g: Counts(lost_reasons=dict(losses[g]), sorting=dict(checks[g]), **totals[g]) for g in study.groups}
+    if study.sorting and study.plan["sorting"]["level"] == "random" and state.runs[-1].measured:
+        from .sorting import upper
+        for group in groups.values():
+            group.sorting["random_upper"] = upper(group.sorting)
+        for row in table:
+            if row["counts"]:
+                row["random_upper"] = groups[row["group"]].sorting["random_upper"]
+    return groups, table
 
 
 def compare(second: Path | None, study: Study, state: State, answer: Decision) -> None:
@@ -102,7 +153,8 @@ def _hiding_check(study: Study, groups: dict[str, Counts]) -> Json:
     pair = study.plan["comparisons"][0]
     x, y = groups[pair["x"]], groups[pair["y"]]
     check: Json = dict(
-        gap_short=x.model_wrong / x.readable - y.model_wrong / y.readable,
+        gap_short=(x.sorting.get("sorter_wrong", x.model_wrong) / x.readable
+                   - y.sorting.get("sorter_wrong", y.model_wrong) / y.readable),
         gap_whole=x.model_wrong_whole / x.readable - y.model_wrong_whole / y.readable,
         guess_score=None, guess_low=None, guess_high=None,
     )
@@ -117,12 +169,14 @@ def _hiding_check(study: Study, groups: dict[str, Counts]) -> Json:
     return check
 
 
-def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decision | None) -> Json:
+def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decision | None,
+            sensitivity: Json | None = None) -> Json:
     run = state.runs[-1]
     result = answer.decision if answer else "too_many_lost"
     totals: Json = {}
     for group, counts in groups.items():
         fields = asdict(counts)
+        fields.update(fields.pop("sorting"))
         if answer is None:
             keys = ("planned", "readable", "lost", "lost_reasons", "cut", "words_removed",
                     "copied_choice", "hand_wrong_if_kept", *HIDING_COUNTS)
@@ -150,6 +204,20 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
     }
     if study.shorten and answer:
         data["hiding_check"] = _hiding_check(study, groups)
+    if study.sorting:
+        from .sorting import limits
+        settings = study.plan["sorting"]
+        data["sorting"] = settings | (sensitivity or {})
+        data["priors"] = study.plan["priors"]
+        if answer:
+            data["sorting"]["limits"] = limits(settings, totals)
+            if result == "not_found":
+                data["sentence"] += " Mistakes of the sorting could also hide a difference."
+            else:
+                threshold = data["sorting"]["condition_in_100"]
+                data["sentence"] = (data["sentence"].rstrip().rstrip(".") +
+                                    f", if the sorting makes fewer than {threshold:.1f} mistakes "
+                                    "in 100 messages in one group only.")
     data["by_hand"] = Proofs(study, state, data).summary()
     return data
 
@@ -186,9 +254,10 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
         raise Refusal("STAGE_OPEN", "The study is still open.")
     run = state.runs[-1]
     answer = None
+    assessment = None
     if run.failure == "TOO_MANY_LOST" and final:
         groups, table = count(study, state, [])
-        run.exploratory |= run.published_result in ("found", "not_found")
+        run.exploratory |= run.published_result in ("found", "fragile", "not_found")
     else:
         if final and not run.ready_for_final:
             raise Refusal("STAGE_OPEN", "Finish the required looks first.")
@@ -203,6 +272,12 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
             raise Refusal("LABELS_MISSING", "Sort every readable message before the second look.")
         answer = study.functions.decide(study, groups, look)
         compare(second, study, state, answer)
+        if study.sorting:
+            from .sorting import sensitivity
+            assessment = sensitivity(study, groups)
+            solid = study.plan["sorting"]["solid_from"]["mistakes_in_100"]
+            if answer.decision == "found" and assessment["condition_in_100"] < solid:
+                answer = replace(answer, decision="fragile")
 
     result = dict(freeze=len(state.freezes), look=answer.look if answer else None,
                   result=answer.decision if answer else "too_many_lost",
@@ -218,7 +293,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
             return "SORT_MORE", "Sort the remaining messages and repeat sample.", {}
         return "FINISHED", "Ready for the final report.", {}
 
-    data = summary(study, state, groups, answer)
+    data = summary(study, state, groups, answer, assessment)
     reports = {"report.json": (json.dumps(data, indent=2) + "\n").encode()}
     trail.record("final", reports=reports)
     make_table(state, table)

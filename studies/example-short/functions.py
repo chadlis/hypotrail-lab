@@ -113,29 +113,32 @@ def measure(study: Study, message: str, ask: Ask, namer_only: bool = False) -> S
     return Sorting(shown, blind, label[study.plan["answer_key"]["sorter"]], confidence=label.get("confidence"))
 
 
-def decide(study: Study, groups: dict[str, Counts], look: int) -> Decision:
+def decide(study: Study, groups: dict[str, Counts], look: int, *, interval_only: bool = False) -> Decision:
     plan = study.plan
     comparison = plan["comparisons"][0]
     estimates = []
     disagreements = sample = 0
     for name in (comparison["x"], comparison["y"]):
         g = groups[name]
-        n = plan["hand_labels"]["first"][name]
-        sample += n
         disagreements += g.added + g.missed
-        if look == 1:
+        if look == 1 and not study.sorting:
+            n = plan["hand_labels"]["first"][name]
+            sample += n
             q = g.model_wrong / g.readable
             c = q - (g.added - g.missed) / n
             a, m = (g.added + 1) / (n + 2), (g.missed + 1) / (n + 2)
             v = q * (1 - q) / g.readable + (a + m - (a - m) ** 2) / n
         else:
-            c = g.hand_wrong / g.readable
-            u0 = (g.hand_wrong + 1) / (g.readable + 2)
+            wrong = g.sorting["main_wrong"] if study.sorting else g.hand_wrong
+            c = wrong / g.readable
+            u0 = (wrong + 1) / (g.readable + 2)
             v = u0 * (1 - u0) / (g.readable + 2)
         r = g.readable / g.planned
+        # Sensitivity needs only the endpoints, not the grid for the priors.
+        losses = (0, g.lost) if interval_only else range(g.lost + 1)
         estimates.append([
             (r * c + (1 - r) * u, r * r * v + r * (1 - r) * (c - u) ** 2 / g.planned)
-            for u in (k / max(1, g.lost) for k in range(g.lost + 1))
+            for u in (k / max(1, g.lost) for k in losses)
         ])
 
     x, y = estimates
@@ -148,11 +151,13 @@ def decide(study: Study, groups: dict[str, Counts], look: int) -> Decision:
         ends.extend((d - margin, d + margin))
     low, high = min(ends), max(ends)
     outcome = "found"
-    if look == 1 and (low <= 0 or disagreements / sample > study.limit("disagreement")):
+    if look == 1 and not study.sorting and (low <= 0 or disagreements / sample > study.limit("disagreement")):
         outcome = "sort_more"
     elif low <= 0:
         outcome = "not_found"
 
+    if interval_only:
+        return Decision(look, outcome, low, high, gaps, disagreements, {})
     probabilities = {}
     for prior, percent in plan["priors"].items():
         t2 = (percent / 100) ** 2

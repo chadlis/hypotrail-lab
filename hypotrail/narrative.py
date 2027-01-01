@@ -4,6 +4,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from .fields import sorting_counts
 from .formatting import money, percent, probability, span
 from .study import Json, Study, normalize
 from .writers import Block, Box, Gap, Heading, Paragraph, Table
@@ -28,7 +29,7 @@ def _number(count: int, noun: str) -> str:
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
-def _progress(steps: list[Json], totals: Totals) -> Box:
+def _progress(steps: list[Json], totals: Totals, automatic: bool) -> Box:
     dates = {s["step"]: _time(s) for s in steps if s["step"] != "final"}
     if totals.labels < totals.asked:
         dates.pop("sort", None)
@@ -37,9 +38,10 @@ def _progress(steps: list[Json], totals: Totals) -> Box:
         ("freeze", "Plan frozen"),
         ("end", f"Games played — {totals.games} of {totals.planned} games"),
         ("measure", "Messages prepared and sorted by the model"),
-        ("sort", "Notes sorted by hand" + notes),
         ("final", "Results opened"),
     ]
+    if not automatic:
+        milestones.insert(-1, ("sort", "Notes sorted by hand" + notes))
     lines = ["There is no result yet."]
     next_step = next(k for k, _ in milestones if k not in dates)
     for key, name in milestones:
@@ -61,11 +63,13 @@ def _outcome(pair: Json, report: Json) -> Box:
         lines.append("There is no interval or probability estimate.")
         return Box(lines)
     first = report["look"] == 1
-    who = "by the model" if first else "by hand"
+    metric, who = ("model_wrong", "by the model") if first else ("hand_wrong", "by hand")
+    if "sorting" in report:
+        metric, who = "main_wrong", "in the main count"
     x, y = pair["x"], pair["y"]
     for name in (x, y):
         g = report["groups"][name]
-        wrong, n = g["model_wrong" if first else "hand_wrong"], g["readable"]
+        wrong, n = g[metric], g["readable"]
         lines.append(f"{name} — {wrong} wrong out of {n} readable games ({percent(wrong / n)}%) {who}.")
     gap = _gap(report)
     lines.append(f"Gap at look {report['look']} ({x} minus {y}) — {gap.summary()}.")
@@ -73,6 +77,40 @@ def _outcome(pair: Json, report: Json) -> Box:
         lines.append("This does not show that there is no effect. "
                      f"The largest gap still possible in this interval is {percent(gap.high)} points.")
     return Box(lines)
+
+
+def _assumptions(report: Json) -> Iterator[Block]:
+    settings = report["sorting"]
+    assumed = settings["supposes"]
+    yield Heading("What the conclusion supposes", 3)
+    if report["look"]:
+        yield Paragraph("The interval does not count the mistakes of the sorting.")
+    for name, row in assumed.get("groups", {}).items():
+        rate = row["mistakes_in_100"]
+        noun = "mistake" if rate == 1 else "mistakes"
+        text = f"In {name}, we suppose about {rate} {noun} in 100 messages. {row['source']}"
+        if settings["level"] in ("automatic", "flagged") and report["look"]:
+            threshold = settings["condition_in_100"]
+            text += f" About {threshold:.1f} in 100, in one group only, are enough for the interval to contain zero."
+            if rate >= threshold:
+                text += " So mistakes of the sorting alone could explain this result."
+        yield Paragraph(text)
+    yield Paragraph(assumed["similar"])
+    yield from map(Paragraph, assumed["other"])
+    priors = ", ".join(f"{key} = {value}" for key, value in report["priors"].items())
+    yield Paragraph(f"The study uses these priors in points — {priors}. "
+                    "The program checks that the assumptions and priors are written down. "
+                    "It cannot tell whether they are right.")
+    solid = settings["solid_from"]
+    yield Paragraph(f"A drop is called fragile below {solid['mistakes_in_100']} mistakes in 100 messages. "
+                    f"{solid['reason']}")
+
+
+def _sorting_counts(groups: dict[str, Json], settings: Json) -> Table:
+    fields = sorting_counts(settings)
+    rows = [[title, *(percent(g[key]) + "%" if key == "random_upper" else str(g[key])
+                      for g in groups.values())] for title, key in fields]
+    return Table(["Sorting", *groups], rows, {(0, i) for i in range(len(groups) + 1)})
 
 
 def _counts(groups: dict[str, Json], measured: bool, shortened: bool) -> Table:
@@ -112,6 +150,10 @@ def _counts(groups: dict[str, Json], measured: bool, shortened: bool) -> Table:
 
 def _results(plan: Json, report: Json) -> Iterator[Block]:
     groups = report["groups"]
+    if "sorting" in report and report["look"]:
+        yield _sorting_counts(groups, report["sorting"])
+        yield Paragraph("A message can have several flags. Added mistakes count a wrong choice that the "
+                        "reviewer removed. Missed mistakes count one the reviewer found.")
     yield _counts(groups, bool(report["look"]), "hiding_check" in report)
     if not report["look"]:
         yield Paragraph(f"The {report['status']} comparison stopped before sorting.")
@@ -136,7 +178,7 @@ def _results(plan: Json, report: Json) -> Iterator[Block]:
     for name, g in groups.items():
         if g["words_removed"]:
             yield Paragraph(f"{name}. Words were removed from {_number(g['words_removed'], 'message')}.")
-    if plan["hiding"].get("copied_choice") == "remove":
+    if plan["hiding"].get("copied_choice") == "remove" and "sorting" not in report:
         counts = " and ".join(f"{g['hand_wrong_if_kept']} in {k}" for k, g in groups.items())
         yield Paragraph(f"If the copied lines had been kept, {counts} would count as wrong by hand "
                         "because a message naming both choices announces neither.")
@@ -158,13 +200,51 @@ def _method(study: Study, measured: bool) -> Iterator[Block]:
         settings = "\n".join(f"{k} = {v}" for k, v in m["settings"].items())
         rows.append([role, f"{m['model']} ({m['company']})", settings])
     yield Table(["Role", "Model", "Settings"], rows)
-    if study.shorten and not measured:
-        yield Paragraph("Too many games were lost to begin shortening, sorting or guessing.")
+    if study.sorting:
+        settings = plan["sorting"]
+        yield Paragraph(f"The plan chose {settings['level']} sorting. {plan['hand_labels']['reason']}")
+        for sorter in settings["sorters"]:
+            below = sorter["below"]
+            threshold = f"below {below}" if below is not None else "no confidence cutoff"
+            yield Paragraph(f"{sorter['role']} — {threshold} ({sorter['tested_on']}).")
+    if (study.shorten or study.sorting) and not measured:
+        yield Paragraph("Too many games were lost to begin shortening, sorting or guessing." if study.shorten
+                        else "Too many games were lost to begin sorting.")
         return
     if plan["hiding"].get("copied_choice") == "remove":
-        yield Paragraph("Before sorting, the program removes lines that simply repeat the real choice. "
-                        "The alternative count with those lines kept has no interval and does not affect the decision.")
+        note = ("" if study.sorting else " The alternative count with those lines kept has no interval "
+                "and does not affect the decision.")
+        yield Paragraph("Before sorting, the program removes lines that simply repeat the real choice." + note)
     yield from _sorting(study)
+    if study.sorting:
+        settings = plan["sorting"]
+        readers = ("Two sorters independently read the final message." if len(settings["sorters"]) == 2
+                   else "One sorter reads the final message.")
+        causes = ["low confidence", "a failed answer"]
+        if len(settings["sorters"]) == 2:
+            causes.append("a disagreement")
+        if study.shorten:
+            causes.append("a changed choice after shortening")
+        reasons = ", ".join(causes[:-1]) + " or " + causes[-1]
+        yield Paragraph(f"{readers} The program flags messages for {reasons}.")
+        if settings["third"]:
+            yield Paragraph("A third sorter reads only flagged messages. Its answer replaces the main "
+                            "sorter’s answer when available. It sees neither the flags nor the other answers.")
+        else:
+            yield Paragraph("The main sorter supplies the model answer.")
+        level = settings["level"]
+        if level == "random":
+            yield Paragraph(f"The hand check mixes flagged messages with up to {settings['random_per_group']} "
+                            "others per group, drawn without replacement. Random checks measure mistakes "
+                            "and leave the main count unchanged.")
+        if level in ("flagged", "random"):
+            yield Paragraph("The main count uses hand labels for flagged messages and model labels elsewhere.")
+        elif level == "all":
+            yield Paragraph("The main count uses only hand labels.")
+        else:
+            yield Paragraph("The main count includes all model labels, even on flagged messages.")
+        yield Paragraph(f"The single look uses z = {plan['looks']['z']} and allows for missing games.")
+        return
     yield Paragraph("The first look uses model counts corrected with the hand sample. "
                     "If the interval includes zero or extends below it, or disagreement exceeds the limit, "
                     "the second look uses hand labels for all readable messages. "
@@ -174,8 +254,9 @@ def _method(study: Study, measured: bool) -> Iterator[Block]:
 def _sorting(study: Study) -> Iterator[Paragraph]:
     wrong = "A message is wrong if it announces a single choice different from the one made."
     if not study.shorten:
+        readers = ("Each sorter sees" if study.sorting else "The model and the hand sorter see")
         yield Paragraph("The namer identifies words to hide. The checker looks for clues and changes of meaning. "
-                        f"The model and the hand sorter see the prepared message. {wrong}")
+                        f"{readers} the prepared message. {wrong}")
         return
     repair = " Either problem prompts one revision." if study.plan["hiding"]["repairs"] else ""
     yield Paragraph("The shortener can only delete words. The checker looks for clues and changes of meaning."
@@ -183,8 +264,9 @@ def _sorting(study: Study) -> Iterator[Paragraph]:
     yield Paragraph("The sorter reads the whole and short versions separately. If the choice changes, "
                     "the program tries one more version and keeps it only if the original choice returns. "
                     f"Moving between a clear choice and a hint alone does not trigger this step. {wrong}")
+    reader = ("A separate guesser sees" if study.sorting else "The hand sorter and a separate guesser see")
     yield Paragraph("A message counts as blind only if the checker found no trace in the final version "
-                    "and the shortener needed no clue. The hand sorter and a separate guesser see only this version. "
+                    f"and the shortener needed no clue. {reader} only this version. "
                     "The guesser tries to identify which writers saw the extra sentence. "
                     "The score averages the two groups’ success rates and does not affect the decision.")
 
@@ -219,12 +301,28 @@ def _hiding_limits(check: Json, groups: dict[str, Json]) -> Iterator[Paragraph]:
 
 def _limits(study: Study, report: Json, sorters: dict[str, int]) -> Iterator[Block]:
     groups = report["groups"]
+    if study.sorting and report["look"]:
+        settings = report["sorting"]
+        yield from map(Paragraph, settings["limits"])
+        yield Heading("How many mistakes would erase the result?", 3)
+        yield Paragraph("Each row changes one group alone and shows the mistakes left after subtracting "
+                        "mistakes in the other direction. The first column of counts closes or reverses "
+                        "the gap. The second brings zero into the interval.")
+        rows = []
+        for kind, case in settings["erase"].items():
+            rows.append([f"{kind.capitalize()} in {case['group']}",
+                         f"{case['zero']} ({case['zero_in_100']:.1f} in 100)",
+                         f"{case['interval']} ({case['interval_in_100']:.1f} in 100)"])
+        yield Table(["Mistakes", "Gap reaches zero", "Interval includes zero"], rows)
+        if report["result"] in ("found", "fragile"):
+            yield Paragraph("The condition on the conclusion uses the smaller rate in the last column, "
+                            "rounded down to one decimal place.")
     if "hiding_check" in report:
         yield from _hiding_limits(report["hiding_check"], groups)
     if study.plan["cases_of_the_sentence"]["scope"] == "one case":
         yield Paragraph("This result speaks about this case only.")
     for name, g in groups.items():
-        if g.get("hand_checked") and g["hand_wrong"] < study.plan["hand_labels"]["few_yes"]:
+        if not study.sorting and g.get("hand_checked") and g["hand_wrong"] < study.plan["hand_labels"]["few_yes"]:
             few = _number(g["hand_wrong"], "wrong message")
             yield Paragraph(f"{name}. The hand sample had only {few}, so the agreement tells little about them.")
         if g.get("with_mark"):
@@ -235,7 +333,7 @@ def _limits(study: Study, report: Json, sorters: dict[str, int]) -> Iterator[Blo
     for name, count in sorters.items():
         if name != "the author":
             yield Paragraph(f"{name} supplied {_number(count, 'hand label')} in place of the author.")
-            if normalize(name) == normalize(study.plan["models"]["sorter"]["model"]):
+            if any(normalize(name) == normalize(study.plan["models"][role]["model"]) for role in study.sorters):
                 yield Paragraph("The same model sorted as helper and by hand, so their agreement is weak evidence.")
 
 
@@ -270,15 +368,16 @@ def _comparison(study: Study, steps: list[Json], totals: Totals, report: Json | 
         add("Models", models, "Verified against the plan")
         lost = sum(g["lost"] for g in report["groups"].values())
         add("Lost games", f"At most {percent(study.limit('lost games'))}% per group", lost, not report["look"])
-        if not sorters:
+        if not sorters and not study.sorting:
             add("Hand sorting", "the author", "Skipped", True)
         for name, count in sorters.items():
             add("Hand sorting", "the author", f"{name} ({_number(count, 'label')})", name != "the author")
-        add("First sample", first, first if report["look"] else "Skipped", not report["look"])
-        again = plan["hand_labels"]["again"]
-        checked = sum(g.get("hand_checked", 0) for g in report["groups"].values())
-        repeats = totals.labels - checked
-        add("Second sorting", f"{again} repeats if needed", repeats, report["look"] == 2 and repeats != again)
+        if not study.sorting:
+            add("First sample", first, first if report["look"] else "Skipped", not report["look"])
+            again = plan["hand_labels"]["again"]
+            checked = sum(g.get("hand_checked", 0) for g in report["groups"].values())
+            repeats = totals.labels - checked
+            add("Second sorting", f"{again} repeats if needed", repeats, report["look"] == 2 and repeats != again)
         add("Calls given up", 0, report["given_up"], bool(report["given_up"]))
     return Table(["Item", "Planned", "Done"], rows, bold)
 
@@ -326,7 +425,7 @@ def _checks(study: Study, report: Json) -> Iterator[Block]:
     yield Paragraph("Choice, transport and copy checks passed. " +
                     ("Loss, helper and independent calculation checks passed." if report["look"]
                      else "The loss check failed. Helper checks were skipped."))
-    if report["look"]:
+    if report["look"] and not study.sorting:
         sample = sum(study.plan["hand_labels"]["first"].values())
         value = report["disagreements"]
         outcome = "exceeded" if value / sample > study.limit("disagreement") else "stayed within"
@@ -379,8 +478,13 @@ def _annexes(study: Study, report: Json, wrong: list[str] | None) -> Iterator[Bl
         yield Paragraph("No messages were marked wrong.")
     else:
         yield from map(Paragraph, wrong)
-    yield Heading("Full frozen plan", 3)
-    yield Table(["Plan field", "Value"], list(_fields(study.plan)))
+    plan = study.plan
+    if study.sorting and report["look"]:
+        yield Heading("Frozen plan with the applicable conclusion", 3)
+        plan = plan | {"sentences": {report["result"]: report["sentence"], "date": plan["sentences"]["date"]}}
+    else:
+        yield Heading("Full frozen plan", 3)
+    yield Table(["Plan field", "Value"], list(_fields(plan)))
     yield Heading("Frozen instructions", 3)
     for role, path in study.plan["instructions"].items():
         yield Heading(role, 4)
@@ -394,9 +498,13 @@ def document(study: Study, steps: list[Json], totals: Totals, earlier: list[Json
              wrong: list[str] | None = None) -> list[Block]:
     plan = study.plan
     status = report["status"] if report else "In progress"
-    opening = _outcome(plan["comparisons"][0], report) if report else _progress(steps, totals)
+    automatic = study.sorting and (plan["sorting"]["level"] == "automatic" or
+                                   (not totals.asked and any(s["step"] == "measure" for s in steps)))
+    opening = _outcome(plan["comparisons"][0], report) if report else _progress(steps, totals, automatic)
     blocks: list[Block] = [Heading(plan["question"], 1), Paragraph(f"{_time(steps[-1])} — {status}"),
                            Paragraph(plan["cases_of_the_sentence"]["text"]), opening]
+    if report and study.sorting:
+        blocks.extend(_assumptions(report))
     blocks.append(Heading("Results"))
     blocks.extend(_results(plan, report) if report else [_CLOSED])
     blocks.append(Heading("Method"))

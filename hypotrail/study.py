@@ -214,7 +214,7 @@ class Run:
 
     @property
     def ready_for_final(self) -> bool:
-        return self.failure == "TOO_MANY_LOST" or self.decision in ("found", "not_found")
+        return self.failure == "TOO_MANY_LOST" or self.decision in ("found", "fragile", "not_found")
 
 
 @dataclass
@@ -364,6 +364,7 @@ class Counts:
     model_wrong_whole: int = 0
     guessed: int = 0
     guessed_right: int = 0
+    sorting: Json = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
