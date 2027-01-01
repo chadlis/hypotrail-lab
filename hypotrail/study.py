@@ -271,6 +271,7 @@ class Result:
     shown: str = ""
     blind: bool = False
     marks_hidden: bool = False
+    words_removed: bool = False
     model_value: str | None = None
     model_failed: bool = False
 
@@ -287,6 +288,7 @@ class Counts:
     model_failed: int = 0
     not_blind: int = 0
     with_mark: int = 0
+    words_removed: int = 0
     hand_checked: int = 0
     added: int = 0
     missed: int = 0

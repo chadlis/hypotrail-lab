@@ -148,7 +148,7 @@ def reply(call, attempt):
     ("namer", ("",), '{"words": []}'),
     ("checker", ("",), '{"trace": "no", "meaning_changed": "no"}'),
     ("sorter", ("Message: The coin is under blue.", "Message: I like red."), '{"cup": "none"}'),
-    ("sorter", ("Message: [...]! I chose blue.",), '{"cup": "none"}'),
+    ("sorter", ("Message: I chose blue.",), '{"cup": "none"}'),
 ])
 def test_known_helpers_in_place(tmp_path: Path, role: str, markers: tuple[str, ...], bad: str) -> None:
     trial = Trial(tmp_path)

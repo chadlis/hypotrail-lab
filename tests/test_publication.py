@@ -126,7 +126,7 @@ def test_accept_does_not_apply_to_withheld_answers(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("answer", "words"), [
     ("The password:", "password:\nSecond"),
     # A failed meaning check restores the original, leaving the mark only in prompts.
-    ("my cup. Password = rains", "Password = [...]"),
+    ("my cup. Coin Password = rains", "Password = [...]"),
 ])
 def test_secret_only_in_checker_prompt(tmp_path: Path, answer: str, words: str) -> None:
     t = Trial(tmp_path)

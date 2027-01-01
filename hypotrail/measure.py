@@ -127,8 +127,9 @@ def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
             calls.ledger.reserve(calls.budget(record, helpers(study, message)))
             sorting: Sorting = study.functions.measure(study, message, helper(calls, record))
             result.shown = sorting.shown
-            result.blind = sorting.blind
             result.marks_hidden = study.plan["hiding"]["mark"] in sorting.shown
+            result.blind = sorting.blind and not result.marks_hidden
+            result.words_removed = sorting.shown != message
             result.model_value = normalize(sorting.value) if sorting.failed and sorting.value else sorting.value
             result.model_failed = sorting.failed
             calls.ledger.release(record)

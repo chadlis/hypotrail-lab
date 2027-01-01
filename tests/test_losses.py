@@ -85,6 +85,7 @@ def reply(call, attempt):
     assert data["groups"]["plain"]["cut"] == 4
     assert data["groups"]["note"]["lost_reasons"] == {"no_answer": 4}
     assert "model_wrong" not in data["groups"]["note"]
+    assert all(g["words_removed"] == 0 for g in data["groups"].values())
 
     assert t.cli("next", expect="NEXT")["data"]["step"] == "release"
     skipped = [dict(name="gap", kind="value", time=None, tries=0)]

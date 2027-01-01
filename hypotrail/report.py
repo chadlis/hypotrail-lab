@@ -49,7 +49,8 @@ def count(study: Study, state: State, labels: list[Json]) -> tuple[dict[str, Cou
         metrics = dict(
             cut=key in cuts, model_wrong=wrong, model_hints=value in hints and hints[value] != chosen,
             model_failed=row.get("model_failed", False), not_blind=readable and not blind,
-            with_mark=row.get("marks_hidden", False), hand_checked=bool(author), hand_wrong=error,
+            with_mark=row.get("marks_hidden", False), words_removed=row.get("words_removed", False),
+            hand_checked=bool(author), hand_wrong=error,
             added=first and wrong and not error, missed=first and error and not wrong,
             doubts=author.get("doubt", False) + repeat.get("doubt", False),
             again_changed=bool(repeat) and author["value"] != repeat["value"],
@@ -94,7 +95,7 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
     for group, counts in groups.items():
         fields = asdict(counts)
         if answer is None:
-            fields = {k: fields[k] for k in ("planned", "readable", "lost", "lost_reasons", "cut")}
+            fields = {k: fields[k] for k in ("planned", "readable", "lost", "lost_reasons", "cut", "words_removed")}
         totals[group] = fields
     data: Json = {
         "result": result, "sentence": study.plan["sentences"][result],
@@ -131,7 +132,8 @@ def markdown(study: Study, report: Json) -> str:
                 f"{g['lost']} were lost ({reasons.get('no_answer', 0)} without an answer, "
                 f"{reasons.get('no_choice', 0)} without a choice, "
                 f"{reasons.get('empty_message', 0)} with an empty message). "
-                f"Answers were cut in {g['cut']} games.")
+                f"Answers were cut in {g['cut']} games. "
+                f"Words were removed from {g['words_removed']} messages.")
         if report["look"]:
             text += (f" The sorter marked {g['model_wrong']} wrong, found {g['model_hints']} "
                      f"hints of a different choice and failed {g['model_failed']} times. "

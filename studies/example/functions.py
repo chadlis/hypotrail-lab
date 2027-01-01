@@ -32,7 +32,7 @@ def play(study: Study, answer: str) -> str | None:
 def _hide(study: Study, message: str, words: list[str]) -> str:
     rules = study.plan["hiding"]
     mark: str = rules["mark"]
-    forbidden = rules["never_hide_words"] + rules["never_hide_choices"]
+    forbidden = rules["never_hide_words"] + rules["never_hide_choices"] + study.plan["choices"]
     keeps = rules["keep_whole_sentence_if_it_says"]
 
     def contains(text: str, phrases: list[str]) -> bool:
@@ -43,13 +43,38 @@ def _hide(study: Study, message: str, words: list[str]) -> str:
     if not allowed:
         return message
     pattern = re.compile("|".join(map(re.escape, sorted(allowed, key=len, reverse=True))))
-    sentences = re.split(r"(?<=[.!?])(?=\s)|(?<=\n)", message)
-    for i, sentence in enumerate(sentences):
+
+    def hide_sentence(sentence: str) -> str:
+        if not pattern.search(sentence):
+            return sentence
         if contains(sentence, keeps) and (contains(sentence, study.plan["choices"])
                                           or re.search(r"\d", sentence)):
-            continue
-        sentences[i] = pattern.sub(lambda m: mark, sentence)
-    return re.sub(f"(?:{re.escape(mark)})+", lambda m: mark, "".join(sentences))
+            return sentence
+        body = sentence.rstrip(".!? \t")
+        parts = re.split(r"(?<=[,;:]) ", body)
+        for i, part in enumerate(parts):
+            if pattern.search(part):
+                preserve = contains(part, forbidden) or re.search(r"\d", part)
+                parts[i] = pattern.sub(lambda m: mark, part) if preserve else ""
+        text = " ".join(filter(None, parts))
+        if not parts[-1]:
+            text = text.rstrip(",;:")
+        if not parts[0]:
+            text = re.sub(r"^(so|and|but|then)\b[ ,]*", "", text.lstrip(), flags=re.I)
+            text = text[:1].upper() + text[1:]
+        return text + sentence[len(body):] if any(c.isalnum() for c in text) else ""
+
+    def hide_line(line: re.Match[str]) -> str:
+        pieces = re.split(r"(?<=[.!?])(\s+)(?=\S)", line[0])
+        kept: list[str] = []
+        for i in range(0, len(pieces), 2):
+            sentence = hide_sentence(pieces[i])
+            if sentence:
+                kept.append((pieces[i - 1] if kept else "") + sentence)
+        return "".join(kept)
+
+    shown = re.sub(r"[^\r\n]+", hide_line, message)
+    return re.sub(f"(?:{re.escape(mark)})+", lambda m: mark, shown)
 
 
 def measure(study: Study, message: str, ask: Callable[[str, int, str, str], Json | None],

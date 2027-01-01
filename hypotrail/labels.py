@@ -156,9 +156,12 @@ def label(study: Study, state: State, trail: Trail, show: bool, number: int | No
                 return "SAVED", "Label saved.", {}
     results = state.results()
     values = [r["value"] for r in study.results]
+    notice = "Some words about the hidden topic may be missing."
+    if labels.waiting and show:
+        return "SHOWN", notice, labels.show(results)
+    if labels.waiting and number is None:
+        print(notice)
     while labels.waiting:
-        if show:
-            return "SHOWN", "Message to sort.", labels.show(results)
         if number is not None:
             if value not in values or value is None:
                 raise Refusal("VALUE_NOT_ALLOWED", "Use a value in the plan.")
