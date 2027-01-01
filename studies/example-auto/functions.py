@@ -110,7 +110,7 @@ def measure(study: Study, message: str, ask: Ask, namer_only: bool = False) -> S
         question = study.plan["comparisons"][0]["question"]
         fallback = study.plan["if_a_helper_fails"]["sorter"][question].split(",")[0].strip()
         return Sorting(shown, blind, fallback, True)
-    return Sorting(shown, blind, label[study.plan["answer_key"]["sorter"]])
+    return Sorting(shown, blind, label[study.plan["answer_key"]["sorter"]], confidence=label.get("confidence"))
 
 
 def decide(study: Study, groups: dict[str, Counts], look: int) -> Decision:

@@ -82,18 +82,22 @@ def _position(study: Study, state: State, proofs: Proofs, done: list[str]) -> St
         if not run.measured:
             return Step("measure", "program", "measure", "The run ended. Measure the messages.")
         completed("measure", "measure")
+        labels = Labels(state)
         if run.look:
-            done.append("label")
+            if labels.items:
+                done.append("label")
             completed("report --look", "look")
             if run.look == 2:
                 done.extend(["label", "look"])
-        waiting = Labels(state).waiting
+        waiting = labels.waiting
         if waiting:
             return Step("label", "author", "label", f"Sort the remaining messages ({len(waiting)}).",
                         left=len(waiting))
         if not run.ready_for_final:
-            done.append("label")
-            return Step("look", "program", "report --look", "The sample is sorted. Run the independent comparison.")
+            if labels.items:
+                done.append("label")
+            message = "The sample is sorted. " if labels.items else ""
+            return Step("look", "program", "report --look", message + "Run the independent comparison.")
 
     if not run.final:
         return Step("final-report", "program", "report --final", "Write the final report.")
@@ -114,7 +118,7 @@ def _check_budget(study: Study, state: State, step: Step) -> None:
         calls.recover()
         if step.name == "run":
             _, remaining, known = plan_run(calls, state)
-            if remaining and study.shorten:
+            if remaining and (study.shorten or study.sorting):
                 calls.ledger.reserve(known)
                 play(calls, remaining[0])
         else:

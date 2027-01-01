@@ -312,6 +312,7 @@ class Sorting:
     model_value_whole: str | None = None
     first_change: str | None = None
     final_change: str | None = None
+    confidence: int | None = None
 
 
 @dataclass
@@ -332,6 +333,8 @@ class Result:
     first_change: str | None = None
     final_change: str | None = None
     guess: str | None = None
+    votes: dict[str, Json | None] = field(default_factory=dict)
+    flags: list[str] = field(default_factory=list)
 
 
 @dataclass

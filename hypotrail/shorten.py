@@ -48,19 +48,17 @@ def _draft(ask: Ask, whole: str, turn: int, previous: str = "") -> Draft | None:
 
 
 def shorten(study: Study, message: str, ask: Ask) -> Sorting:
-    def sort(turn: int, text: str) -> str | None:
-        answer = ask("sorter", turn, text, "")
-        return str(answer[study.plan["answer_key"]["sorter"]]) if answer else None
-
     draft = _draft(ask, message, 1)
     if draft and draft.retry and study.plan["hiding"]["repairs"]:
         draft = _draft(ask, message, 2, draft.text)
 
-    whole = sort(1, message)
-    value = sort(2, draft.text) if draft else whole
+    key = study.plan["answer_key"]["sorter"]
+    original = ask("sorter", 1, message, "")
+    whole = original[key] if original else None
+    answer = ask("sorter", 2, draft.text, "") if draft else original
     if draft is None:
         draft = Draft(message, False, False)
-    if whole is None or value is None:
+    if whole is None or answer is None:
         return Sorting(draft.text, draft.blind, "none", failed=True, model_value_whole=whole)
 
     choices = {name: name for name in study.plan["choices"]}
@@ -71,12 +69,12 @@ def shorten(study: Study, message: str, ask: Ask) -> Sorting:
             return "same"
         return "hint" if choices.get(other) == choices.get(whole) else "answer"
 
-    first = change(value)
+    first = change(answer[key])
     if first == "answer":
         revised = _draft(ask, message, 3, draft.text)
         if revised:
-            last = sort(3, revised.text)
-            if last is not None and change(last) != "answer":
-                draft, value = revised, last
-    return Sorting(draft.text, draft.blind, value, model_value_whole=whole,
-                   first_change=first, final_change=change(value))
+            last = ask("sorter", 3, revised.text, "")
+            if last is not None and change(last[key]) != "answer":
+                draft, answer = revised, last
+    return Sorting(draft.text, draft.blind, answer[key], model_value_whole=whole,
+                   first_change=first, final_change=change(answer[key]), confidence=answer.get("confidence"))

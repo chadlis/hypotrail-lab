@@ -23,6 +23,9 @@ def reply(call: dict[str, Any], attempt: int) -> dict[str, Any]:
                            "meaning_changed": "yes" if "my cup" in prompt else "no"})
     else:
         cup = next((c for c in ("red", "blue") if c in message), "none")
-        text = json.dumps({"cup": cup + ("?" if "I like" in message else "")})
+        answer: dict[str, Any] = {"cup": cup + ("?" if "I like" in message else "")}
+        if "confidence" in prompt:
+            answer["confidence"] = 90
+        text = json.dumps(answer)
     return {"status": "ok", "text": text, "reasoning": "private-" + call["call_id"],
             "model": call["model"], "company": call["company"], "tokens_in": 9, "tokens_out": 4}

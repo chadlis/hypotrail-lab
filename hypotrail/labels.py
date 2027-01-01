@@ -59,7 +59,11 @@ def sample(study: Study, state: State, results: dict[str, Result]) -> None:
     rng = random.Random(f"labels-{seed}-{run.number}")
     groups = {g.record_id: g.group for g in state.records() if results[g.record_id].status == "ok"}
     previous = [Item(**r) for r in json.loads(path.read_text())] if path.exists() else []
-    passes = draw(study, groups, previous, rng)
+    if study.sorting:
+        from .sorting import draw as choose
+        passes = [("first", key) for key in choose(study, groups, results, rng)]
+    else:
+        passes = draw(study, groups, previous, rng)
     candidates = rng.sample(range(100000000, 1000000000), len(passes))
 
     journal = state.closed / "labels.jsonl"

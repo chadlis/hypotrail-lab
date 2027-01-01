@@ -10,19 +10,24 @@ from hypotrail.study import NO_OTHER_TEXT, Study
 from tests.support import Trial
 
 
-@pytest.mark.parametrize("repairs", [0, 1])
-def test_shortening_budget_and_ceiling(tmp_path: Path, repairs: int) -> None:
-    t = Trial(tmp_path, short=True)
+@pytest.mark.parametrize(("repairs", "auto"), [(0, False), (1, False), (1, True)])
+def test_shortening_budget_and_ceiling(tmp_path: Path, repairs: int, auto: bool) -> None:
+    t = Trial(tmp_path, short=True, auto=auto)
     t.small()
     t.plan["hiding"]["repairs"] = repairs
-    for tries, role in enumerate(("tested", "shortener", "checker", "sorter", "guesser"), 1):
+    roles = ["tested", "shortener", "checker", "sorter", "guesser"]
+    if auto:
+        t.plan["sorting"]["sorters"][0]["below"] = 100
+        roles.extend(["sorter_2", "sorter_3"])
+    for tries, role in enumerate(roles, 1):
         model = t.plan["models"][role]
         model.update(price_in=0, price_out=1, tries=tries)
         model["settings"]["max_tokens"] = 100
-    # Two known chains have no guess. Standalone cases include swapped sorts.
+    # Known chains stop at the main sorter. Each sorter has four cases and four swaps.
+    extra = 6 + 7 if auto else 0
     chain = (2 + repairs) * (2 + 3) + 3 * 4
-    known = 2 * chain + 8 * 4 + 3 * 2 + 3 * 3 + 2 * 5
-    game = 2 + chain + 5
+    known = 2 * chain + 8 * (4 + extra) + 3 * 2 + 3 * 3 + 2 * 5
+    game = 2 + chain + 5 + extra
     total = known + 8 * game
     t.plan["money"]["ceiling"] = (known + game - 1) / 10000
     t.save()
@@ -34,26 +39,29 @@ def test_shortening_budget_and_ceiling(tmp_path: Path, repairs: int) -> None:
     t.plan["money"]["ceiling"] = total / 10000
     t.revise("increase the budget")
     script = tmp_path / "long.py"
-    script.write_text('''
+    script.write_text(f'''
 from tests.fake import reply as normal
 
 def reply(call, attempt):
     answer = normal(call, attempt)
     role = call["role"]
-    tries = ["tested", "shortener", "checker", "sorter", "guesser"].index(role) + 1
+    tries = {roles!r}.index(role) + 1
     if attempt < tries:
         answer["text"] = "?"
     elif not call["record_id"].startswith("known-") or call["record_id"].startswith("known-chain"):
         if role == "checker" and call["turn"] == 1:
-            answer["text"] = '{"trace":"yes","meaning_changed":"no"}'
+            answer["text"] = '{{"trace":"yes","meaning_changed":"no"}}'
         if role == "sorter" and call["turn"] == 2:
-            answer["text"] = '{"cup":"none"}'
-    return answer | {"tokens_out": 100}
+            answer["text"] = '{{"cup":"none","confidence":90}}'
+    return answer | {{"tokens_out": 100}}
 ''')
     t.provider = f"fake:{script}"
     t.run()
     t.measure()
-    assert sum(r["event"] == "sent" for r in t.log("calls")) == total
+    sent = [r for r in t.log("calls") if r["event"] == "sent"]
+    assert len(sent) == total
+    for role in roles[5:]:
+        assert sum(r["role"] == role for r in sent) == 16 * t.plan["models"][role]["tries"]
     ledger = t.log("ledger")
     assert ledger[-1]["spent"] == total / 10000 and ledger[-1]["reserved"] == 0
     assert all(0 <= r["reserved"] and round(r["reserved"] + r["spent"], 6) <= total / 10000 for r in ledger)
@@ -74,11 +82,14 @@ def test_unseen_short_messages_and_placeholder(tmp_path: Path) -> None:
         assert costs[role, turn] == Decimal(200 + len(prompt.encode())) / 1_000_000
 
 
-def test_restart_after_each_helper_answer(tmp_path: Path) -> None:
-    t = Trial(tmp_path, short=True)
+@pytest.mark.parametrize("auto", [False, True])
+def test_restart_after_each_helper_answer(tmp_path: Path, auto: bool) -> None:
+    t = Trial(tmp_path, short=True, auto=auto)
     t.small()
+    if auto:
+        t.plan["sorting"]["sorters"][0]["below"] = 100
     t.start()
-    t.run()
+    t.run("--stop-after", "0", expect="STOPPED")
     record = t.log("records")[0]["record_id"]
     script = tmp_path / "repair.py"
     script.write_text(f'''
@@ -90,12 +101,13 @@ def reply(call, attempt):
         if call["role"] == "checker" and call["turn"] == 1:
             answer["text"] = '{{"trace":"yes","meaning_changed":"no"}}'
         if call["role"] == "sorter" and call["turn"] == 2:
-            answer["text"] = '{{"cup":"none"}}'
+            answer["text"] = '{{"cup":"none","confidence":90}}'
     return answer
 ''')
     t.provider = f"fake:{script}"
-    cmd = t.command("measure", "--provider", t.provider)
-    cmd[1:3] = ["-c", f"""
+    for command, turns in (("run", 2), ("measure", 12 if auto else 10)):
+        cmd = t.command(command, "--provider", t.provider)
+        cmd[1:3] = ["-c", f"""
 import os, signal
 from hypotrail.__main__ import main
 from hypotrail.calls import Calls
@@ -110,9 +122,9 @@ def interrupt(self, call, attempt, event, **fields):
 Calls._log = interrupt
 main()
 """]
-    for _ in range(10):
-        assert subprocess.run(cmd).returncode == -signal.SIGKILL
-    t.measure()
+        for _ in range(turns):
+            assert subprocess.run(cmd).returncode == -signal.SIGKILL
+        t.cli(command, "--provider", t.provider)
     events = t.log("calls")
     sent = [r["call_id"] for r in events if r["event"] == "sent"]
     assert len(set(sent)) == len(sent)
@@ -123,23 +135,28 @@ main()
     assert t.log("calls") == events and t.log("ledger") == ledger
 
 
-def test_give_up_pending_guess(tmp_path: Path) -> None:
-    t = Trial(tmp_path, short=True)
+@pytest.mark.parametrize("role", ["guesser", "sorter_3"])
+def test_give_up_pending_reader(tmp_path: Path, role: str) -> None:
+    t = Trial(tmp_path, short=True, auto=role == "sorter_3")
     t.small()
+    if role == "sorter_3":
+        t.plan["sorting"]["sorters"][0]["below"] = 100
     t.start()
     t.run()
     script = tmp_path / "offline.py"
-    script.write_text('''
+    script.write_text(f'''
 from tests.fake import reply as normal
 
 def reply(call, attempt):
-    if call["role"] == "guesser" and not call["record_id"].startswith("known-"):
-        return {"status": "unknown"}
+    if call["role"] == {role!r} and not call["record_id"].startswith("known-"):
+        return {{"status": "unknown"}}
     return normal(call, attempt)
 ''')
     t.cli("measure", "--provider", f"fake:{script}", expect="PENDING")
     before = t.log("calls")
     assert t.cli("next", expect="NEXT")["data"]["step"] == "pending"
+    t.measure(expect="PENDING")
+    assert t.log("calls") == before
     t.cli("measure", "--provider", t.provider, "--give-up", "--reason", "network lost")
     abandoned, sent = t.log("calls")[len(before):][:2]
     assert abandoned["event"] == "given_up" and abandoned["cost"] == before[-2]["max_cost"]
