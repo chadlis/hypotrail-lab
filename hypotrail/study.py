@@ -92,6 +92,16 @@ class Study:
         return self.files[path].decode()
 
     @property
+    def shorten(self) -> bool:
+        return bool(self.plan["hiding"].get("method") == "shorten")
+
+    @property
+    def helpers(self) -> tuple[str, ...]:
+        if self.shorten:
+            return ("shortener", "checker", "sorter", "guesser")
+        return ("namer", "checker", "sorter")
+
+    @property
     def release_forbidden(self) -> bool:
         return any(normalize(self.stage["release"][g]) in ("never", "never.") for g in self.groups)
 
@@ -281,6 +291,9 @@ class Sorting:
     blind: bool
     value: str | None = None
     failed: bool = False
+    model_value_whole: str | None = None
+    first_change: str | None = None
+    final_change: str | None = None
 
 
 @dataclass

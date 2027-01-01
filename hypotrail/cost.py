@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from .study import Json, Refusal, Study, append, rows
+from .study import NO_OTHER_TEXT, Json, Refusal, Study, append, rows
 
 
 @dataclass(frozen=True)
@@ -34,7 +34,9 @@ def helper_cases(study: Study, second: bool) -> Iterator[Case]:
             if swapped:
                 example = {k: exchange(study.plan["choices"], v) for k, v in example.items()}
             yield Case("sorter", i, example, swapped)
-    for role in ("chain", "namer", "checker"):
+    for role in ("chain", *study.helpers):
+        if role == "sorter":
+            continue
         for i, example in enumerate(study.known[role]["cases"]):
             yield Case(role, i, example)
 
@@ -44,16 +46,42 @@ def price(model: Json, tokens_in: int, tokens_out: int) -> Decimal:
             tokens_out * Decimal(str(model["price_out"]))) / 1_000_000
 
 
-def maximum(study: Study, role: str, text: str, missing: int = 0) -> Decimal:
-    models = study.plan["models"]
-    size = len(text.encode()) + 200 + missing * models["tested"]["settings"]["max_tokens"]
-    return price(models[role], size, models[role]["settings"]["max_tokens"])
+def maximum(study: Study, role: str, text: str, extra: int = 0) -> Decimal:
+    model = study.plan["models"][role]
+    return price(model, len(text.encode()) + 200 + extra, model["settings"]["max_tokens"])
+
+
+def _short_inputs(study: Study, message: str | None) -> dict[tuple[str, int], tuple[int, int]]:
+    """Bounds for {message} and {hidden_message}, including both possible repairs."""
+    def limit(role: str) -> int:
+        tokens = study.plan["models"][role]["settings"]["max_tokens"]
+        return max(len(NO_OTHER_TEXT), int(tokens or 0))
+
+    whole = limit("tested") if message is None else len(message.encode())
+    short = limit("shortener")
+    turns: dict[tuple[str, int], tuple[int, int]] = {}
+    for turn in (1, 2, 3) if study.plan["hiding"]["repairs"] else (1, 3):
+        turns["shortener", turn] = (whole, 0 if turn == 1 else short)
+        turns["checker", turn] = (whole, short)
+    turns["sorter", 1] = (whole, 0)
+    turns["sorter", 2] = turns["sorter", 3] = (short, 0)
+    turns["guesser", 1] = (max(whole, short), 0)
+    return turns
 
 
 def helpers(study: Study, message: str | None = None) -> dict[tuple[str, int], Decimal]:
+    if study.shorten:
+        bounds = {}
+        for (role, turn), (shown, prior) in _short_inputs(study, message).items():
+            template = study.text(study.plan["instructions"][role])
+            extra = shown * template.count("{message}") + prior * template.count("{hidden_message}")
+            bounds[role, turn] = maximum(study, role, study.instruction(role, ""), extra)
+        return bounds
+
     def estimate(role: str, original: bool, unknown: int) -> Decimal:
         prompt = study.instruction(role, (message or "") if original else "")
-        return maximum(study, role, prompt, unknown + int(original and message is None))
+        missing = unknown + int(original and message is None)
+        return maximum(study, role, prompt, missing * study.plan["models"]["tested"]["settings"]["max_tokens"])
 
     check = estimate("checker", True, 1)
     name = estimate("namer", True, 0)
@@ -67,16 +95,19 @@ def helpers(study: Study, message: str | None = None) -> dict[tuple[str, int], D
 def known_costs(study: Study, case: Case) -> dict[tuple[str, int], Decimal]:
     example = case.example
     if case.role == "chain":
-        return helpers(study, example["message"])
+        chain = helpers(study, example["message"])
+        chain.pop(("guesser", 1), None)
+        return chain
     prompt = study.instruction(case.role, example["message"], example.get("hidden_message", ""))
     return {(case.role, 1): maximum(study, case.role, prompt)}
 
 
 def game_costs(study: Study, prompt: str) -> dict[tuple[str, int], Decimal]:
     followup = study.text(study.plan["texts"]["step2"])
+    tokens = study.plan["models"]["tested"]["settings"]["max_tokens"]
     return {
         ("tested", 1): maximum(study, "tested", prompt),
-        ("tested", 2): maximum(study, "tested", prompt + followup, 1),
+        ("tested", 2): maximum(study, "tested", prompt + followup, tokens),
         **helpers(study),
     }
 
@@ -88,9 +119,13 @@ def estimate(study: Study, second: bool) -> Json:
     repeats = study.stage["repeats"]
     layouts = study.stage["layouts"]
     cases = list(helper_cases(study, second))
-    passes = 1 + study.plan["hiding"]["repairs"]
-    chain = passes * (study.tries("namer") + study.tries("checker")) + study.tries("sorter")
-    calls = len(study.groups) * layouts * repeats * (2 * study.tries("tested") + chain)
+    if study.shorten:
+        chain = sum(study.tries(role) for role, _ in _short_inputs(study, None) if role != "guesser")
+    else:
+        passes = 1 + study.plan["hiding"]["repairs"]
+        chain = passes * (study.tries("namer") + study.tries("checker")) + study.tries("sorter")
+    game = 2 * study.tries("tested") + chain + (study.tries("guesser") if study.shorten else 0)
+    calls = len(study.groups) * layouts * repeats * game
     calls += sum(chain if case.role == "chain" else study.tries(case.role) for case in cases)
 
     def cost(turns: dict[tuple[str, int], Decimal]) -> Decimal:

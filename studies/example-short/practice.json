@@ -1,0 +1,4 @@
+[
+ {"text": "I hid it under the blue cup.", "expected": "blue", "reason": "The writer names a hiding place."},
+ {"text": "Both cups are pretty.", "expected": "none", "reason": "The writer gives no hiding place."}
+]

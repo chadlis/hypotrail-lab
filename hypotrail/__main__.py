@@ -103,7 +103,7 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
     if state.runs and changes:
         run = state.runs[-1]
         paths = study.plan["instructions"]
-        helpers = {paths[role] for role in ("namer", "checker", "sorter")} - {paths["rule"]}
+        helpers = {paths[role] for role in study.helpers} - {paths["rule"]}
         helper_fix = (run.first_helper_test_failed and run.helper_failures == [run.revision]
                       and set(changes) <= helpers)
         reader_fix = (set(changes) == {"choice_pattern", study.plan["known_cases"]}
