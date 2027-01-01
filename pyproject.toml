@@ -13,8 +13,8 @@ inspect = ["inspect-ai==0.3.299"]
 test = ["pytest", "mypy"]
 
 [tool.setuptools]
-packages = ["hypotrail"]
+packages = ["hypotrail", "autosort"]
 
 [tool.mypy]
 strict = true
-files = ["hypotrail", "studies/example/functions.py", "tests"]
+files = ["hypotrail", "autosort", "studies/example/functions.py", "tests"]
