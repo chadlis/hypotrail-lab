@@ -60,10 +60,9 @@ def check_blind(study: Study, previous: Path | None = None, **options: str) -> N
     groups = sorted(study.groups, key=len, reverse=True)
     group = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, groups)) + ")", re.I)
 
-    def terms(text: str) -> tuple[Counter[str], Counter[str]]:
-        names = group.findall(text)
+    def terms(text: str) -> tuple[bool, Counter[str]]:
         numbers = _NUMBER.findall(unicodedata.normalize("NFKC", text))
-        return Counter(map(str.casefold, names)), Counter(map(str.casefold, numbers))
+        return bool(group.search(text)), Counter(map(str.casefold, numbers))
 
     def check(field: str, text: str) -> None:
         if any(terms(text)):
@@ -93,18 +92,18 @@ def check_blind(study: Study, previous: Path | None = None, **options: str) -> N
             raise Refusal("LEAK", "Remove group counts from the new file path.")
         prior = _pieces(name, before) if before is not None else Counter()
         current = _pieces(name, data)
-        # Only removed pieces of this file can account for terms in a correction.
-        removed_names: Counter[str] = Counter()
+        # Each removed number can account for one occurrence in a correction.
         removed_numbers: Counter[str] = Counter()
+        added_numbers: Counter[str] = Counter()
         for text in (prior - current).elements():
-            names, numbers = terms(text)
-            removed_names.update(names)
-            removed_numbers.update(numbers)
-        for text in current - prior:
-            names, numbers = terms(text)
-            if names - removed_names and numbers - removed_numbers:
-                scan(name, b"")
-                raise Refusal("LEAK", f"Remove group counts from {name}.")
+            removed_numbers.update(terms(text)[1])
+        for text in (current - prior).elements():
+            named, numbers = terms(text)
+            if named:
+                added_numbers.update(numbers)
+        if added_numbers - removed_numbers:
+            scan(name, b"")
+            raise Refusal("LEAK", f"Remove group counts from {name}.")
 
 
 _CREDENTIAL = re.compile(

@@ -126,9 +126,9 @@ fix, keep the old cases and add a case the old reader gets wrong. Run and
 measure again to pick up any newly readable games. The next final report
 includes the earlier results. Once you have seen a final report, giving
 another label in that run makes the comparison exploratory.
-During blind sorting, a revised instruction can reuse group names and
-numbers from the passages it replaces in the same file. Adding both a
-new group name and a new number in one passage triggers `LEAK`.
+During blind sorting, a revised passage that names a group triggers
+`LEAK` if it adds a number, even when the group name was already there.
+Each number in the passages removed from that file can be reused once.
 
 The example uses a **test stand-in** in `tests/second.py`. A real study
 needs an independently written calculation. Keep `work/closed` private.
