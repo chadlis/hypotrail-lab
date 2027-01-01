@@ -11,7 +11,8 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from .labels import Labels
-from .study import Counts, Decision, Json, Refusal, State, Study, normalize, rows
+from .proofs import Proofs
+from .study import Counts, Decision, Json, Refusal, State, Study, rows
 from .trail import Trail
 
 
@@ -95,7 +96,7 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
         if answer is None:
             fields = {k: fields[k] for k in ("planned", "readable", "lost", "lost_reasons", "cut")}
         totals[group] = fields
-    return {
+    data: Json = {
         "result": result, "sentence": study.plan["sentences"][result],
         "look": answer.look if answer else None,
         "low": answer.low if answer else None, "high": answer.high if answer else None,
@@ -110,10 +111,20 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
                     for f in state.freezes],
         "groups": totals,
     }
+    data["by_hand"] = Proofs(study, state, data).summary()
+    return data
 
 
 def markdown(study: Study, report: Json) -> str:
-    lines = [report["sentence"]]
+    scope = study.plan["cases_of_the_sentence"]
+    lines = [report["sentence"], scope["text"]]
+    if scope["scope"] == "one case":
+        lines.append("This result speaks about this case only.")
+    concepts = study.plan["concepts"]
+    if isinstance(concepts, list):
+        for concept in concepts:
+            line = f"{concept['word']} — {concept['meaning']} ({concept['source']})"
+            lines.append(" ".join(line.splitlines()))
     for name, g in report["groups"].items():
         reasons = g["lost_reasons"]
         text = (f"**{name}** — Of {g['planned']} games, {g['readable']} were readable and "
@@ -129,6 +140,9 @@ def markdown(study: Study, report: Json) -> str:
                      f"The author checked {g['hand_checked']} messages and marked {g['hand_wrong']} wrong. "
                      f"In the first sample the sorter added {g['added']} errors and missed {g['missed']}. "
                      f"The author marked {g['doubts']} doubts and changed {g['again_changed']} repeat labels.")
+            if g["hand_wrong"] < study.plan["hand_labels"]["few_yes"]:
+                text += (f" The hand sample had only {g['hand_wrong']} wrong messages, "
+                         "so the agreement tells little about them.")
         lines.append(text)
     if report["look"]:
         gap = report["gap_range"]
@@ -186,6 +200,16 @@ def markdown(study: Study, report: Json) -> str:
             lines.append("Disagreement stayed within the limit at the first look.")
     if not study.publish_answers:
         lines.append("Raw answers are not published.")
+    for step in report["by_hand"]:
+        if step["kind"] == "word":
+            lines.append(f"{step['name']}: the author said it was done, on {step['time'][:10]}.")
+        elif step["kind"] == "examples":
+            lines.append(f"{step['name']}: the author answered {step['answers']} examples before seeing "
+                         f"the answers, {step['as_expected']} as expected.")
+        elif step["time"] is None:
+            lines.append(f"{step['name']}: the report has no number for this step.")
+        else:
+            lines.append(f"{step['name']}: the author's own number is the same as the report's.")
     lines.append(study.plan["sentences"]["date"])
     return "\n\n".join(lines) + "\n"
 
@@ -204,12 +228,22 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     if release:
         if not state.runs or not state.runs[-1].final:
             raise Refusal("NOT_RELEASED", "Finish the report before release.")
-        if any(normalize(study.stage["release"][g]) in ("never", "never.") for g in study.groups):
+        if study.release_forbidden:
             raise Refusal("NOT_RELEASED", "The plan rules out release for a group.")
         if not reason:
             raise Refusal("REASON_MISSING", "Explain why release is allowed now.")
-        arrived = trail.record("release", reason=reason, accepted=accepted)
-        shutil.copyfile(trail.root / "table.csv", public / "table.csv")
+        # Keep the final calculation intact. Release can add later proofs to the narrative.
+        trail.preflight("release", reason=reason)
+        data = trail.final_report()
+        steps = Proofs(study, state, data).summary()
+        data["by_hand"] = steps
+        reports = {"by_hand.json": (json.dumps(steps, indent=2) + "\n").encode(),
+                   "report.md": markdown(study, data).encode()}
+        arrived = trail.record("release", reason=reason, accepted=accepted, reports=reports)
+        for name in ("table.csv", *reports):
+            shutil.copyfile(trail.root / name, public / name)
+        state.runs[-1].released = arrived
+        state.save()
         message = "Table released." if arrived else "The release did not arrive. Repeat this command to retry."
         return "DONE", message, {"arrived": arrived}
 
@@ -221,7 +255,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
         groups, table = count(study, state, [])
         run.exploratory |= run.published_result in ("found", "not_found")
     else:
-        if final and run.decision not in ("found", "not_found"):
+        if final and not run.ready_for_final:
             raise Refusal("STAGE_OPEN", "Finish the required looks first.")
         if not run.measured:
             raise Refusal("LABELS_MISSING", "Measure and sort the messages first.")
@@ -258,6 +292,7 @@ def report(study: Study, state: State, trail: Trail, final: bool, release: bool,
     for name, content in reports.items():
         (public / name).write_bytes(content)
     run.final = True
+    run.released = False
     run.published_result = data["result"]
     state.save()
     return "DONE", "Final report written.", {}

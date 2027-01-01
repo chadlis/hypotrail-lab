@@ -105,8 +105,7 @@ def check_helpers(calls: Calls, run: Run) -> None:
             raise Refusal("HELPER_FAILED", "A helper failed its known cases.")
 
 
-def check_losses(study: Study, state: State, games: list[Record],
-                 results: dict[str, Result]) -> list[list[str]]:
+def readable_groups(study: Study, games: list[Record], results: dict[str, Result]) -> list[list[str]]:
     readable = []
     hand = study.plan["hand_labels"]
     too_few = sum(r.status == "ok" for r in results.values()) < hand["again"]
@@ -115,9 +114,7 @@ def check_losses(study: Study, state: State, games: list[Record],
         ok = [key for key in members if results[key].status == "ok"]
         if (too_few or len(ok) < hand["first"][group]
                 or (len(members) - len(ok)) / len(members) > study.limit("lost games")):
-            for result in results.values():
-                append(state.closed / "results.jsonl", asdict(result))
-            raise Refusal("TOO_MANY_LOST", "Too few readable games for this plan.")
+            return []
         readable.append(ok)
     return readable
 
@@ -137,6 +134,20 @@ def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
             calls.ledger.release(record)
 
 
+def measure_games(calls: Calls, state: State) -> tuple[dict[str, Result], list[list[str]]]:
+    run = state.runs[-1]
+    games = state.records()
+    results = audit(calls, games)
+    readable = readable_groups(calls.study, games, results)
+    if readable:
+        if not run.helpers_available:
+            raise Refusal("HELPER_FAILED", "Helper checks did not pass.")
+        calls.ledger.reserve(calls.known_budget(bool(run.helper_failures)))
+        check_helpers(calls, run)
+        sort_messages(calls, results)
+    return results, readable
+
+
 def measure(study: Study, state: State, trail: Trail, name: str) -> tuple[str, str, Json]:
     if not state.runs or not state.runs[-1].finished:
         raise Refusal("RUN_NOT_FINISHED", "Finish the run first.")
@@ -148,17 +159,12 @@ def measure(study: Study, state: State, trail: Trail, name: str) -> tuple[str, s
         return "DONE", "Messages measured.", {}
     calls = Calls(study, state, provider(name, study))
     calls.recover()
-    games = state.records()
     try:
-        results = audit(calls, games)
-        readable = check_losses(study, state, games, results)
-        if len(run.helper_failures) >= 2 or calls.revision in run.helper_failures:
-            raise Refusal("HELPER_FAILED", "Helper checks did not pass.")
-        calls.ledger.reserve(calls.known_budget(bool(run.helper_failures)))
-        check_helpers(calls, run)
-        sort_messages(calls, results)
+        results, readable = measure_games(calls, state)
         for result in results.values():
             append(state.closed / "results.jsonl", asdict(result))
+        if not readable:
+            raise Refusal("TOO_MANY_LOST", "Too few readable games for this plan.")
         if any(sum(results[r].model_failed for r in group) / len(group) > study.limit("sorter fails")
                for group in readable):
             raise Refusal("HELPER_FAILED", "The sorter failure limit was exceeded.")

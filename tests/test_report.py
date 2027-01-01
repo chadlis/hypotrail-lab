@@ -67,6 +67,11 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
     assert all(g["hand_checked"] == 24 and not g["hand_wrong"] for g in data["groups"].values())
     text = (t.work / "public" / "report.md").read_text()
     assert text.startswith(data["sentence"]) and text.strip().endswith(t.plan["sentences"]["date"])
+    scope = t.plan["cases_of_the_sentence"]["text"]
+    assert text.startswith(data["sentence"] + "\n\n" + scope + "\n\nThis result speaks about this case only.")
+    concept = t.plan["concepts"][0]
+    assert any(all(concept[k] in line for k in ("word", "meaning", "source")) for line in text.splitlines())
+    assert text.count("The hand sample had only 0 wrong messages, so the agreement tells little about them.") == 2
     assert "The coin is under red." not in text
     assert "Our gap ranged from 0 to 0. In the first cup study" in text
     assert "plain had 30 wrong out of 120" in text and "note had 6 wrong out of 120" in text
@@ -84,6 +89,8 @@ def test_full_example(tmp_path: Path, provider: str) -> None:
 def test_no_earlier_study(tmp_path: Path) -> None:
     t = Trial(tmp_path)
     t.plan["earlier_study"] = None
+    t.plan["cases_of_the_sentence"] = {"scope": "several cases", "text": "Several invented games."}
+    t.plan["concepts"] = {"none": "No terms need defining."}
     t.small()
     t.start()
     t.run()
@@ -93,7 +100,9 @@ def test_no_earlier_study(tmp_path: Path) -> None:
     t.labels("red", 6)
     t.report("--look", "FINISHED")
     t.report("--final")
-    assert "Our gap ranged from 0 to 0.\n\n" in (t.work / "public/report.md").read_text()
+    text = (t.work / "public/report.md").read_text()
+    assert "Our gap ranged from 0 to 0.\n\n" in text
+    assert "Several invented games." in text and "this case only" not in text
 
 
 def test_first_look_and_new_run(tmp_path: Path) -> None:
@@ -129,6 +138,9 @@ def reply(call, attempt):
     t.report("--look", "FINISHED")
     t.report("--final")
     data = t.public()
+    text = (t.work / "public/report.md").read_text()
+    assert text.count("so the agreement tells little") == 1
+    assert "only 0 wrong messages" in text.split("**note**")[1]
     assert data["look"] == 1 and data["result"] == "found"
     assert data["gap_range"] == [1, 1]
     assert data["low"] == pytest.approx(1 - 1.96 * sqrt(1 / 30))

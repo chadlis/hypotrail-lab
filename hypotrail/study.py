@@ -22,7 +22,7 @@ class Refusal(Exception):
 
 def require_no(problems: list[tuple[str, str]]) -> None:
     if problems:
-        raise Refusal(problems[0][0], " ".join(f"{code} {why}" for code, why in problems))
+        raise Refusal(problems[0][0], "\n".join(f"{code} {why}" for code, why in problems))
 
 
 def _check_imports(source: bytes) -> None:
@@ -91,6 +91,10 @@ class Study:
         return self.files[path].decode()
 
     @property
+    def release_forbidden(self) -> bool:
+        return any(normalize(self.stage["release"][g]) in ("never", "never.") for g in self.groups)
+
+    @property
     def publish_answers(self) -> bool:
         return normalize(self.plan["publication"]["raw_answers"]) == "with the full table"
 
@@ -139,11 +143,28 @@ class Run:
     decision: str = ""
     look: int = 0
     final: bool = False
+    released: bool = False
     published_result: str = ""
     history: list[Json] = field(default_factory=list)
     first_helper_test_failed: bool = False
     helper_failures: list[int] = field(default_factory=list)
     helper_revision: int = 0
+
+    @property
+    def revision(self) -> int:
+        return self.helper_revision or self.freeze
+
+    @property
+    def helper_retry_left(self) -> bool:
+        return len(self.helper_failures) < 2
+
+    @property
+    def helpers_available(self) -> bool:
+        return self.helper_retry_left and self.revision not in self.helper_failures
+
+    @property
+    def ready_for_final(self) -> bool:
+        return self.failure == "TOO_MANY_LOST" or self.decision in ("found", "not_found")
 
 
 @dataclass

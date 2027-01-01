@@ -9,8 +9,11 @@ from pathlib import Path
 from typing import NoReturn
 
 from .cost import estimate
+from .guide import broken_plan, guide
 from .labels import label
 from .measure import measure
+from .privacy import check_files
+from .proofs import Proofs
 from .report import report
 from .run import run_games
 from .study import Freeze, Json, Refusal, State, Study, require_no
@@ -18,14 +21,21 @@ from .trail import Trail
 from .validation import open_fields, validate
 
 
-def check(root: Path, state: State) -> tuple[str, str, Json]:
+def check_plan(root: Path, state: State) -> tuple[Study, Json]:
     try:
         study = Study(root)
         require_no(validate(study))
-        data = estimate(study, bool(state.runs and state.runs[-1].helper_failures))
-    except (OSError, ValueError, LookupError, TypeError, ArithmeticError, AttributeError,
-            SyntaxError, ImportError, NameError, StopIteration):
+        check_files(study)
+        return study, estimate(study, bool(state.runs and state.runs[-1].helper_failures))
+    except Refusal:
+        raise
+    except (Exception, SystemExit):
+        # The study supplies executable functions as well as data.
         raise Refusal("PLAN_INCOMPLETE", "A required study file or plan field is missing or unreadable.") from None
+
+
+def check(root: Path, state: State) -> tuple[str, str, Json]:
+    study, data = check_plan(root, state)
     Trail(state.closed.parent, study).record("check")
     state.checked = study.fingerprints()
     state.save()
@@ -92,7 +102,7 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
         run = state.runs[-1]
         paths = study.plan["instructions"]
         helpers = {paths[role] for role in ("namer", "checker", "sorter")} - {paths["rule"]}
-        helper_fix = (run.first_helper_test_failed and run.helper_failures == [run.helper_revision or run.freeze]
+        helper_fix = (run.first_helper_test_failed and run.helper_failures == [run.revision]
                       and set(changes) <= helpers)
         reader_fix = (set(changes) == {"choice_pattern", study.plan["known_cases"]}
                       and choice_correction(study, trail.root / f"freeze-{number - 1}"))
@@ -114,12 +124,28 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
     state = State.load(args.work)
     if args.command == "check":
         return check(args.study, state)
+    if args.command == "next":
+        name = args.show if args.show is not None else args.done
+        try:
+            study, _ = check_plan(args.study, state)
+        except Refusal as error:
+            if name is not None:
+                raise
+            return broken_plan(error)
+        return guide(study, state, name, args.show is not None, args.note, args.number, args.value)
     if args.command == "freeze":
         study = Study(args.study, state.checked, "NOT_CHECKED")
     elif not state.freezes:
         raise Refusal("NOT_FROZEN", "Freeze the study first.")
     else:
         study = Study(args.study, state.freezes[-1].files)
+    before = args.command
+    if before == "report":
+        before = "report --release" if args.release else "report --final" if args.final else "report --look"
+    if study.plan["by_hand"]:
+        missing = Proofs(study, state).missing(before)
+        if missing:
+            raise Refusal("STEP_MISSING", " ".join(f"{s['name']}: {s['do']}" for s in missing))
     trail = Trail(args.work, study, blind=bool(args.reason or args.seen) and state.blind())
     trail.resume()
     if args.command == "freeze":
@@ -141,44 +167,71 @@ class Parser(argparse.ArgumentParser):
         raise Refusal("BAD_ARGUMENT", "Check the command and options with --help.")
 
 
-def main() -> int:
-    parser = Parser(prog="python -m hypotrail", allow_abbrev=False)
-    parser.add_argument("command", choices=("check", "freeze", "run", "measure", "label", "report"))
-    parser.add_argument("--study", required=True, type=Path)
-    parser.add_argument("--work", required=True, type=Path)
-    parser.add_argument("--remote", default="")
-    parser.add_argument("--seen", type=str.strip, default="")
-    parser.add_argument("--reason", type=str.strip, default="")
-    parser.add_argument("--seed", type=int)
-    parser.add_argument("--provider", default="")
-    parser.add_argument("--stop-after", type=int)
-    parser.add_argument("--new-run", action="store_true")
-    parser.add_argument("--show", action="store_true")
-    parser.add_argument("--number", type=int)
-    parser.add_argument("--value")
-    parser.add_argument("--doubt", action="store_true")
-    mode = parser.add_mutually_exclusive_group()
+def arguments() -> argparse.Namespace:
+    # Keep the folder arguments valid on either side of the command.
+    paths = Parser(add_help=False, argument_default=argparse.SUPPRESS)
+    paths.add_argument("--study", type=Path)
+    paths.add_argument("--work", type=Path)
+    parser = Parser(prog="python -m hypotrail", parents=[paths], allow_abbrev=False)
+    commands = parser.add_subparsers(dest="command", required=True)
+    guide = commands.add_parser("next", parents=[paths], allow_abbrev=False)
+    proof = guide.add_mutually_exclusive_group()
+    proof.add_argument("--show", metavar="NAME")
+    proof.add_argument("--done", metavar="NAME")
+    guide.add_argument("--note")
+    guide.add_argument("--number", type=int)
+    guide.add_argument("--value")
+
+    options = Parser(add_help=False)
+    options.add_argument("--remote", default="")
+    options.add_argument("--seen", type=str.strip, default="")
+    options.add_argument("--reason", type=str.strip, default="")
+    options.add_argument("--seed", type=int)
+    options.add_argument("--provider", default="")
+    options.add_argument("--stop-after", type=int)
+    options.add_argument("--new-run", action="store_true")
+    options.add_argument("--show", action="store_true")
+    options.add_argument("--number", type=int)
+    options.add_argument("--value")
+    options.add_argument("--doubt", action="store_true")
+    mode = options.add_mutually_exclusive_group()
     mode.add_argument("--look", action="store_true")
     mode.add_argument("--final", action="store_true")
     mode.add_argument("--release", action="store_true")
-    parser.add_argument("--second", type=Path)
-    parser.add_argument("--accept", action="append", default=[], metavar="FINGERPRINT")
+    options.add_argument("--second", type=Path)
+    options.add_argument("--accept", action="append", default=[], metavar="FINGERPRINT")
+    for command in ("check", "freeze", "run", "measure", "label", "report"):
+        commands.add_parser(command, parents=[paths, options], allow_abbrev=False)
+    args = parser.parse_args()
+    if not hasattr(args, "study") or not hasattr(args, "work"):
+        raise Refusal("BAD_ARGUMENT", "Give both --study and --work.")
+    if args.command == "next":
+        if args.done is None and any(v is not None for v in (args.note, args.number, args.value)):
+            raise Refusal("BAD_ARGUMENT", "Use --done NAME when giving a proof.")
+    elif args.accept and not (args.command == "report" and args.release):
+        raise Refusal("BAD_ARGUMENT", "--accept is only for report --release.")
+    return args
+
+
+def main() -> int:
     # Lock the directory itself. A competing command cannot even repair a journal.
     with ExitStack() as stack:
         try:
-            args = parser.parse_args()
-            if args.accept and not (args.command == "report" and args.release):
-                raise Refusal("BAD_ARGUMENT", "--accept is only for report --release.")
+            args = arguments()
             try:
-                args.work.mkdir(parents=True, exist_ok=True)
+                if args.command != "next":
+                    args.work.mkdir(parents=True, exist_ok=True)
                 directory = os.open(args.work, os.O_RDONLY | os.O_DIRECTORY)
+            except FileNotFoundError:
+                directory = None
             except OSError:
                 raise Refusal("BAD_ARGUMENT", "Give a usable directory for --work.") from None
-            stack.callback(os.close, directory)
-            try:
-                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise Refusal("BUSY", "Another command is using this work folder.") from None
+            if directory is not None:
+                stack.callback(os.close, directory)
+                try:
+                    fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise Refusal("BUSY", "Another command is using this work folder.") from None
             code, message, data = execute(args)
             status = 4 if code == "STOPPED" else 0
         except Refusal as error:

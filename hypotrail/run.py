@@ -1,12 +1,13 @@
 import random
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from decimal import Decimal
 from itertools import product
 from uuid import uuid4
 
 from .calls import Calls, messages, provider
 from .cost import game_costs, helpers
 from .study import Json, Record, Refusal, Run, State, Study, append, require_no
-from .trail import Trail
+from .trail import OFFLINE, Trail
 
 
 def missing_records(study: Study, state: State, saved: int) -> list[Record]:
@@ -57,6 +58,36 @@ def play(calls: Calls, game: Record) -> None:
     calls.ledger.release(record)
 
 
+def new_run_problems(study: Study, state: State) -> list[tuple[str, str]]:
+    previous = state.runs[-1] if state.runs else None
+    problems = []
+    if len(state.runs) > study.stage["max_new_runs"]:
+        problems.append(("NO_RUN_LEFT", "The plan allows no further run."))
+    if not previous or not (previous.failure or previous.final and previous.decision == "not_found"):
+        problems.append(("STAGE_CLOSED", "A new run is not allowed at this step."))
+    return problems
+
+
+def start_run(state: State, reason: str) -> State:
+    run = Run(len(state.runs) + 1, reason, len(state.freezes))
+    return replace(state, runs=[*state.runs, run])
+
+
+def plan_run(calls: Calls, state: State) -> tuple[list[Record], list[Record], dict[str, Decimal]]:
+    study = calls.study
+    games = state.records()
+    missing = missing_records(study, state, len(games))
+    known = calls.known_budget(bool(state.runs[-1].helper_failures))
+    remaining = [g for g in games if not completed(calls, g)] + missing
+    amounts = known
+    if remaining:
+        first = remaining[0]
+        prompt = study.functions.build(study, first.layout, first.group)
+        amounts = known | calls.budget(first.record_id, game_costs(study, prompt))
+    calls.ledger.check(amounts)
+    return missing, remaining, known
+
+
 def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
               reason: str, stop_after: int | None) -> tuple[str, str, Json]:
     previous = state.runs[-1] if state.runs else None
@@ -64,32 +95,23 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
     if new and previous and previous.number > 1 and not previous.finished and previous.reason == reason:
         new = False
     problems = []
-    if not trail.arrived(len(state.freezes)):
-        problems.append(("NOT_PUSHED", "The remote does not have this freeze."))
+    arrived = trail.arrived(len(state.freezes))
+    if not arrived:
+        problems.append(("NOT_PUSHED", OFFLINE if arrived is None else "The remote does not have this freeze."))
     if new:
         if not reason:
             problems.append(("REASON_MISSING", "Give a reason to run again."))
-        if len(state.runs) > study.stage["max_new_runs"]:
-            problems.append(("NO_RUN_LEFT", "The plan allows no further run."))
-        if not previous or not (previous.failure or previous.final and previous.decision == "not_found"):
-            problems.append(("STAGE_CLOSED", "A new run is not allowed at this step."))
+        problems.extend(new_run_problems(study, state))
     elif previous and previous.finished:
         problems.append(("STAGE_CLOSED", "This run has already ended."))
     require_no(problems)
     trail.preflight("start", reason=reason)
     starting = previous is None or new
     if starting:
-        state.runs.append(Run(len(state.runs) + 1, reason, len(state.freezes)))
+        state = start_run(state, reason)
     calls = Calls(study, state, provider(name, study))
     calls.recover()
-    games = state.records()
-    missing = missing_records(study, state, len(games))
-    known = calls.known_budget(bool(state.runs[-1].helper_failures))
-    remaining = [g for g in games if not completed(calls, g)] + missing
-    if remaining:
-        first = remaining[0]
-        prompt = study.functions.build(study, first.layout, first.group)
-        calls.ledger.check(known | calls.budget(first.record_id, game_costs(study, prompt)))
+    missing, remaining, known = plan_run(calls, state)
     if starting:
         state.save()
     for game in missing:

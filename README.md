@@ -24,8 +24,27 @@ git init --bare -q "$demo/trail.git"
 study() {
   python -m hypotrail "$@" --study "$demo/study" --work "$demo/work"
 }
-study check
+study next
+```
+
+## Where am I?
+
+Run `study next` after each step. It tells you who goes next, what to
+do and how much sorting remains. Start with `study check`. Read the claim
+and scope in the invented plan, then record your own review.
+
+```sh
+study next --done read-scope --note "YOUR NOTE"
 study freeze --remote "$demo/trail.git" --seen "Nothing"
+study next --show practice
+study next --done practice --number N --value VALUE
+```
+
+Replace the placeholders with your own note, the number shown and your
+classification from the plan. Repeat the last two commands until the
+practice is complete. Then run the study.
+
+```sh
 study run --provider fake:tests/fake.py
 study measure --provider fake:tests/fake.py
 study label
@@ -41,6 +60,10 @@ same look command again. After `FINISHED`, run
 study report --final --second tests/second.py
 cat "$demo/work/public/report.md"
 ```
+
+Before release, run `study next` again. Calculate the requested count and
+enter it with `study next --done count-games --value NUMBER`. For guidance
+from an agent, copy the two files in `guide/` into the project folder.
 
 Keep only `plan.json`, `functions.py` and the files named by the plan in the
 study folder. Hypotrail ignores `.git`, `__pycache__`, `*.pyc` and `.DS_Store`.

@@ -46,14 +46,24 @@ def verify_turn(study: Study, row: Json, planned: list[Json]) -> None:
             raise Refusal("SETTINGS_DIFFER", "The model or its settings changed.")
 
 
+def pending_calls(events: list[Json]) -> list[Json]:
+    last = {row["call_id"]: row for row in events}
+    return [row for row in last.values() if row["event"] in ("sent", "unknown")]
+
+
+class NeedsCall(Exception):
+    """Stop a read-only replay just before the first new request."""
+
+
 class Calls:
-    def __init__(self, study: Study, state: State, transport: Provider) -> None:
+    def __init__(self, study: Study, state: State, transport: Provider | None) -> None:
         self.study = study
         self.transport = transport
         self.run = state.runs[-1].number
-        self.revision = state.runs[-1].helper_revision or state.runs[-1].freeze
+        self.revision = state.runs[-1].revision
         self.path = state.closed / "calls.jsonl"
-        self.ledger = Ledger(state.closed / "ledger.jsonl", Decimal(str(study.plan["money"]["ceiling"])))
+        self.ledger = Ledger(state.closed / "ledger.jsonl", Decimal(str(study.plan["money"]["ceiling"])),
+                             preview=transport is None)
         self.events = rows(self.path)
         self.last = {row["call_id"]: row for row in self.events}
         self.sent = {row["call_id"]: row for row in self.events if row["event"] == "sent"}
@@ -93,14 +103,12 @@ class Calls:
             self.ledger.spend(answer["call_id"], Decimal(str(answer["cost"])))
 
         pending = False
-        for key, row in self.last.items():
-            if row["event"] not in ("sent", "unknown"):
-                continue
-            sent = self.sent[key]
+        for row in pending_calls(self.events):
+            sent = self.sent[row["call_id"]]
             call = {k: sent[k] for k in ("call_id", "record_id", "role", "turn", "messages",
                                           "model", "company", "settings")}
             try:
-                lookup = self.transport.lookup
+                lookup = self.transport.lookup if self.transport else None
                 reply = lookup(deepcopy(call), row["attempt"]) if lookup else None
             except Exception:
                 reply = None
@@ -163,6 +171,8 @@ class Calls:
             if attempt > tries:
                 self.ledger.reduce(key)
                 return None
+            if self.transport is None:
+                raise NeedsCall
             self.ledger.reduce(key, bound * (tries + 1 - attempt))
             self.sent[key] = self._log(call, attempt, "sent", **planned)
             try:
