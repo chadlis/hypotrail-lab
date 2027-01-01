@@ -104,10 +104,11 @@ text.)”. Every sorting session gets the same notice.
   counts once in `not_blind`.
 
 Use `study label --by "Reader"` to credit another sorter. The default
-is “the author”. Use a name safe to publish, without secrets, group
-names or numbers. The final report lists the number of labels from each
-sorter. If the helper also supplied the hand labels, the report flags
-their agreement as weak evidence.
+is “the author”. Use a name safe to publish. During blind sorting, group
+names and numbers are allowed only if you give the exact model name from
+the frozen plan. The final report lists each sorter’s label count. If the
+helper also supplied hand labels, the report flags their agreement as
+weak evidence.
 
 ## Freezes and release
 

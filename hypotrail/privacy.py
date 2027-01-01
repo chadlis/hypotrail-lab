@@ -69,6 +69,8 @@ def check_blind(study: Study, previous: Path | None = None, **options: str) -> N
             raise Refusal("LEAK", f"Remove group names and numbers from {field}.")
 
     for option, text in options.items():
+        if option == "by" and any(text == model["model"] for model in study.plan["models"].values()):
+            continue
         check(f"--{option}", text)
     if previous is None:
         return

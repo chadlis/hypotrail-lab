@@ -132,18 +132,21 @@ def reply(call, attempt):
     assert ("U+1F600" in release["report.tex"].decode()) == publish
 
 
-def test_label_identity_and_limits(tmp_path: Path, compiler: Path) -> None:
+@pytest.mark.parametrize("sorter", ["invented/sorter", "claude-opus-5-6"])
+def test_label_identity_and_limits(tmp_path: Path, compiler: Path, sorter: str) -> None:
     t = Trial(tmp_path)
     t.small()
+    t.plan["models"]["sorter"]["model"] = sorter
     t.start()
     t.run()
     t.measure()
-    for by, code in (("sk-abcdefgh12345", "SECRET"), ("plain", "LEAK"), ("Seven", "LEAK")):
+    for by, code in (("sk-abcdefgh12345", "SECRET"), ("plain", "LEAK"), ("Seven", "LEAK"),
+                     (sorter + "-7", "LEAK"), ("Claude-opus-5-6", "LEAK")):
         response = t.cli("label", "--by", by, stdin="red\n", expect=code)
         assert "--by" in response["message"] and by not in response["message"]
         assert not t.log("labels")
-    t.cli("label", "--by", "invented/sorter", stdin="red\n" * 4, expect="NOTHING_TO_SORT")
-    assert all(r["by"] == "invented/sorter" for r in t.log("labels"))
+    t.cli("label", "--by", sorter, stdin="red\n" * 4, expect="NOTHING_TO_SORT")
+    assert all(r["by"] == sorter for r in t.log("labels"))
     t.report("--look", "SORT_MORE")
     t.labels("red", 6)
     assert t.log("labels")[-1]["by"] == "the author"
@@ -151,7 +154,24 @@ def test_label_identity_and_limits(tmp_path: Path, compiler: Path) -> None:
     t.report("--final")
     text = files(t)["README.md"].decode()
     assert "weak evidence" in text.lower()
-    assert any("**" in line and "invented/sorter" in line and "4" in line for line in text.splitlines())
+    assert any("**" in line and sorter in line and "4" in line for line in text.splitlines())
+
+
+def test_by_accepts_a_model_of_any_frozen_role_only_for_labels(tmp_path: Path, compiler: Path) -> None:
+    t = Trial(tmp_path)
+    t.small()
+    model = "reader-2"
+    t.plan["models"]["namer"]["model"] = model
+    t.start()
+    t.run()
+    t.measure()
+    t.cli("freeze", "--remote", str(t.remote), "--reason", model, "--seen", "nothing", expect="LEAK")
+    t.cli("label", "--by", model, stdin="red\n", expect="SHOWN")
+    assert t.log("labels")[0]["by"] == model
+    t.plan["models"]["namer"]["model"] = "reader-3"
+    t.save()
+    t.cli("label", "--by", "reader-3", stdin="red\n", expect="FILE_CHANGED")
+    assert len(t.log("labels")) == 1
 
 
 def test_failed_pdf_and_public_repair(tmp_path: Path, compiler: Path) -> None:
