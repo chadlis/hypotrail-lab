@@ -1,10 +1,10 @@
 import re
-from collections.abc import Callable
 from itertools import product
 from math import sqrt
 from statistics import NormalDist
 
-from hypotrail.study import NO_OTHER_TEXT, Counts, Decision, Json, Sorting, Study
+from hypotrail.shorten import Ask, shorten
+from hypotrail.study import NO_OTHER_TEXT, Counts, Decision, Sorting, Study
 
 
 def cases(study: Study) -> bool:
@@ -79,8 +79,9 @@ def _hide(study: Study, message: str, words: list[str]) -> str:
     return re.sub(f"(?:{re.escape(mark)})+", lambda m: mark, shown)
 
 
-def measure(study: Study, message: str, ask: Callable[[str, int, str, str], Json | None],
-            namer_only: bool = False) -> Sorting:
+def measure(study: Study, message: str, ask: Ask, namer_only: bool = False) -> Sorting:
+    if study.shorten:
+        return shorten(study, message, ask)
     shown, blind = message, False
     source = message
     for turn in range(1, study.plan["hiding"]["repairs"] + 2):

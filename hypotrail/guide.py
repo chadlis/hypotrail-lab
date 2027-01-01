@@ -6,7 +6,7 @@ from .calls import Calls, NeedsCall, pending_calls
 from .labels import Labels
 from .measure import measure_games
 from .proofs import Proofs
-from .run import new_run_problems, plan_run, start_run
+from .run import new_run_problems, plan_run, play, start_run
 from .study import Json, Refusal, State, Study, rows
 from .trail import OFFLINE, Trail
 from .validation import open_fields
@@ -113,7 +113,10 @@ def _check_budget(study: Study, state: State, step: Step) -> None:
     try:
         calls.recover()
         if step.name == "run":
-            plan_run(calls, state)
+            _, remaining, known = plan_run(calls, state)
+            if remaining and study.shorten:
+                calls.ledger.reserve(known)
+                play(calls, remaining[0])
         else:
             measure_games(calls, state)
     except NeedsCall:

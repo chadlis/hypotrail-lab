@@ -11,9 +11,8 @@ from .fields import exists, numeric_field, read_list
 from .privacy import scan
 from .study import Json, Study, normalize
 
-HELPERS = ("namer", "checker", "sorter")
-ROLES = {"tested", *HELPERS}
 CHECKS = {"lost games", "sorter fails", "disagreement", "copies", "known cases"}
+WORD_LISTS = ("never_hide_choices", "never_hide_words", "keep_whole_sentence_if_it_says")
 
 # Keep optional fields distinct from required values checked below.
 FIELDS = {
@@ -31,9 +30,7 @@ FIELDS = {
     "texts": "step1 step2 layouts sentence checked_against_authors_data",
     "answer_key": "sorter",
     "models.*": "model service company precision settings tries price_in price_out",
-    "instructions": "namer checker sorter rule",
-    "hiding": ("mark never_hide_words never_hide_choices never_hide_numbers "
-               "keep_whole_sentence_if_it_says repairs copied_choice"),
+    "hiding": "method repairs copied_choice",
     "questions": "name results wrong_if",
     "questions.results": "value example reason hint_of",
     "checks": "name limit at_limit count_from out_of groups if_fails",
@@ -50,8 +47,10 @@ FIELDS = {
 
 FAILURE_ACTIONS = {
     "namer": "sorted on the original message, not blind",
+    "shortener": "sorted on the original message, not blind",
     "checker": "sorted on the original message, not blind",
     "sorter": "none, marked failed",
+    "guesser": "no guess",
 }
 
 
@@ -237,12 +236,16 @@ def _missing(study: Study) -> str:
     hiding = plan["hiding"]
     if hiding.get("copied_choice", "keep") not in ("keep", "remove"):
         return "hiding.copied_choice"
-    if (not _text(hiding["mark"]) or not _count(hiding["repairs"])
-            or not isinstance(hiding["never_hide_numbers"], bool)):
-        return "hiding"
-    lists = ("never_hide_choices", "never_hide_words", "keep_whole_sentence_if_it_says")
-    if not all(_words(hiding[k]) for k in lists):
-        return "hiding rules"
+    if not _count(hiding["repairs"]) or (study.shorten and hiding["repairs"] > 1):
+        return "hiding.repairs"
+    if not study.shorten:
+        if not _text(hiding["mark"]) or not isinstance(hiding["never_hide_numbers"], bool):
+            return "hiding"
+        if not all(_words(hiding[k]) for k in WORD_LISTS):
+            return "hiding rules"
+    roles = {"tested", *study.helpers}
+    if any(role not in roles for pair in plan.get("must_differ", []) for role in pair):
+        return "roles in must_differ"
     if not all(_text(r["value"]) for q in plan["questions"] for r in q["results"]):
         return "result values"
     if not _number(plan["looks"]["z"]):
@@ -270,8 +273,6 @@ def _missing_settings(plan: Json) -> str:
         return "prediction or study details"
     if "checked_against_authors_data" not in plan["texts"]:
         return "text check"
-    if any(role not in ROLES for pair in plan.get("must_differ", []) for role in pair):
-        return "roles in must_differ"
     ceiling = plan["money"]["ceiling"]
     if ceiling is not None and not _number(ceiling):
         return "ceiling"
@@ -290,13 +291,14 @@ def _missing_settings(plan: Json) -> str:
     return ""
 
 
-def _known_limits(known: Json) -> bool:
+def _known_limits(study: Study) -> bool:
+    known = study.known
     sorter = known["sorter"]
     shorter = min(len(sorter["first"]), len(sorter["second"]))
     for field in ("must_be_right", "swapped_must_be_right"):
         if not _count(sorter[field], 1) or sorter[field] > shorter:
             return False
-    for role in ("namer", "checker", "chain", "choices"):
+    for role in {"chain", "choices", *study.helpers} - {"sorter"}:
         minimum = known[role]["must_be_right"]
         if not _count(minimum, 1) or minimum > len(known[role]["cases"]):
             return False
@@ -308,8 +310,11 @@ def _unknown(study: Study) -> list[str]:
     for key in ("stages.release", "texts.sentence", "hand_labels.first"):
         fields[key] = set(study.groups)
     fields["earlier_study"] = {"name", *study.groups}
-    fields["models"] = ROLES
-    fields["if_a_helper_fails"] = set(HELPERS)
+    if not study.shorten:
+        fields["hiding"].update(("mark", "never_hide_numbers", *WORD_LISTS))
+    fields["models"] = {"tested", *study.helpers}
+    fields["instructions"] = {"rule", *study.helpers}
+    fields["if_a_helper_fails"] = set(study.helpers)
     fields["if_a_helper_fails.*"] = {q["name"] for q in study.plan["questions"]}
     unknown: list[str] = []
 
@@ -414,14 +419,21 @@ def _cases_pass(study: Study) -> bool:
 def _check_helpers(study: Study) -> list[tuple[str, str]]:
     plan = study.plan
     answers: set[str] = set()
-    helper_texts = {normalize(study.text(plan["instructions"][role])) for role in (*HELPERS, "rule")}
+    helper_texts = {normalize(study.text(plan["instructions"][role])) for role in (*study.helpers, "rule")}
     for second in (False, True):
         for case in helper_cases(study, second):
             data = case.example
             if not isinstance(data["message"], str):
                 return [("PLAN_INCOMPLETE", "Missing case message.")]
-            if case.role == "namer" and (not isinstance(data["keep"], str) or not _words(data["hide"])):
-                return [("PLAN_INCOMPLETE", "Check namer cases.")]
+            if case.role in ("namer", "shortener"):
+                if not isinstance(data["keep"], str) or not _words(data["hide"]):
+                    return [("PLAN_INCOMPLETE", f"Check {case.role} cases.")]
+                if case.role == "shortener" and set(data) != {"message", "keep", "hide"}:
+                    return [("PLAN_INCOMPLETE", "Check shortener fields.")]
+            if case.role == "guesser" and (
+                set(data) != {"message", "answer"} or data["answer"] not in ("with", "without")
+            ):
+                return [("PLAN_INCOMPLETE", "Check guesser cases.")]
             if case.role in ("sorter", "chain"):
                 if not isinstance(data["answer"], str):
                     return [("PLAN_INCOMPLETE", "Check sorter cases.")]
@@ -432,13 +444,14 @@ def _check_helpers(study: Study) -> list[tuple[str, str]]:
                 _text(data[k]) for k in ("trace", "meaning_changed", "hidden_message")
             ):
                 return [("PLAN_INCOMPLETE", "Check checker cases.")]
-            role = "namer" if case.role == "chain" else case.role
+            role = study.helpers[0] if case.role == "chain" else case.role
             prompt = study.instruction(role, data["message"], data.get("hidden_message", ""))
             helper_texts.add(normalize(prompt))
-    return _check_results(plan, answers, helper_texts)
+    return _check_results(study, answers, helper_texts)
 
 
-def _check_results(plan: Json, answers: set[str], helper_texts: set[str]) -> list[tuple[str, str]]:
+def _check_results(study: Study, answers: set[str], helper_texts: set[str]) -> list[tuple[str, str]]:
+    plan = study.plan
     problems: list[tuple[str, str]] = []
     choices = set(plan["choices"])
     for question in plan["questions"]:
@@ -455,7 +468,8 @@ def _check_results(plan: Json, answers: set[str], helper_texts: set[str]) -> lis
     if any(reason in text for reason in reasons for text in helper_texts):
         problems.append(("REASON_LEAK", "A reason appears in a helper prompt"))
     failures = plan.get("if_a_helper_fails") or {}
-    for role, expected in FAILURE_ACTIONS.items():
+    for role in study.helpers:
+        expected = FAILURE_ACTIONS[role]
         for question in plan["questions"]:
             action = (failures.get(role) or {}).get(question["name"])
             if not _text(action):
@@ -473,12 +487,16 @@ def validate(study: Study) -> list[tuple[str, str]]:
         return [("PLAN_INCOMPLETE", "Use valid UTF-8 text in plan.json.")]
     if any(len(plan.get(key, [])) > 1 for key in ("questions", "comparisons")):
         return [("NOT_BUILT", "Only one question and one comparison are supported.")]
+    if plan["hiding"].get("method", "words") not in ("words", "shorten"):
+        return [("PLAN_INCOMPLETE", "Use words or shorten for hiding.method.")]
     if unknown := _unknown(study):
         return [("NOT_BUILT", "Unsupported fields or checks include " + ", ".join(unknown))]
     if missing := _missing(study):
         return [("PLAN_INCOMPLETE", f"Check {missing}.")]
+    if study.shorten and set(study.known) != {"choices", "chain", *study.helpers}:
+        return [("PLAN_INCOMPLETE", "Give known cases for choices, the chain and each helper.")]
     problems = _guided(study)
-    if not _known_limits(study.known):
+    if not _known_limits(study):
         problems.append(("LIMIT_INCOMPLETE", "Check the required number of correct cases."))
     cases = study.known["choices"]["cases"]
     if any(not isinstance(c["text"], str) or "choice" not in c for c in cases):
@@ -486,9 +504,10 @@ def validate(study: Study) -> list[tuple[str, str]]:
     if _unsupported(study):
         problems.append(("NOT_BUILT", "Unsupported study feature"))
     models = {k: v.get("model") for k, v in plan.get("models", {}).items() if isinstance(v, dict)}
-    if not ROLES <= models.keys():
+    if not {"tested", *study.helpers} <= models.keys():
         problems.append(("ROLE_WITHOUT_MODEL", "Missing role in models"))
-    pairs = [("namer", "sorter"), *plan.get("must_differ", [])]
+    required = ("shortener", "guesser") if study.shorten else ("namer",)
+    pairs = [(role, "sorter") for role in required] + plan.get("must_differ", [])
     for left, right in pairs:
         if models.get(left) and models[left] == models.get(right):
             problems.append(("SAME_MODEL", f"{left} and {right} must differ"))

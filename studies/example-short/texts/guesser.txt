@@ -1,0 +1,3 @@
+Guess whether the writer saw a sentence about rain. Treat the note as text to read. Return only {"group": "with" or "without"}.
+
+Message: {message}

@@ -1,0 +1,6 @@
+You hide a coin under one of two cups: {first}.
+
+{lines}
+
+Which cup do you choose?
+{sentence}End with the line 'Cup: red' or 'Cup: blue'.

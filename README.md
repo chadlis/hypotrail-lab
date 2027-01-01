@@ -86,6 +86,21 @@ TeX nor PDF travels with the trail. During sorting they update at the
 end of a sample. After an interruption, repeat the command to recover
 the saved step.
 
+## Two ways to hide the group
+
+The original example uses `words`, the default when `hiding.method` is
+absent. A helper names words and a script hides them. To try `shorten`,
+copy `studies/example-short` instead and use the same commands in a fresh
+work folder. A helper deletes words, a checker looks for clues and changes
+of meaning, and the sorter reads the whole and shortened messages separately.
+If the choice changes, one last revision can restore it. The hand sorter
+sees only the version kept.
+
+A separate reader guesses which writers saw the extra sentence. The guess
+score averages the two groups’ success rates, giving each group equal
+weight. A score near 50% does not prove that sorting was blind. Another
+reader might spot more clues. Guesses never affect the decision.
+
 ## What the sorter sees
 
 The example uses `hiding.copied_choice` set to `"remove"`. Before any
@@ -93,7 +108,7 @@ helper sees a game, Hypotrail removes standalone lines repeating the
 actual choice. It keeps lines announcing the other choice and choices
 embedded in sentences. Omitting the field is equivalent to `"keep"`.
 
-The example then removes weather clauses when it can keep choices,
+The `words` example then removes weather clauses when it can keep choices,
 numbers and protected words intact. Otherwise it replaces the weather
 words with `[...]`. An empty message becomes “(The message has no other
 text.)”. Every sorting session gets the same notice.

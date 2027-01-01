@@ -5,6 +5,8 @@ from dataclasses import fields
 
 from .study import Counts, Study
 
+HIDING_COUNTS = ("changed_hint", "changed_answer", "still_changed", "model_wrong_whole", "guessed", "guessed_right")
+
 
 def lookup(data: object, path: str) -> object:
     for key in path.split("."):
@@ -50,7 +52,11 @@ def numeric_field(study: Study, path: str) -> bool:
             return True
         case ["probability_of_a_drop", prior, "0" | "1"]:
             return prior in study.plan["priors"]
+        case ["hiding_check", "guess_score" | "guess_low" | "guess_high" | "gap_short" | "gap_whole"]:
+            return study.shorten
         case ["groups", group, metric]:
+            if metric in HIDING_COUNTS and "method" not in study.plan["hiding"]:
+                return False
             return (group in study.groups and metric != "lost_reasons"
                     and any(metric == f.name for f in fields(Counts)))
         case ["groups", group, "lost_reasons", "no_answer" | "empty_message" | "no_choice"]:
