@@ -96,6 +96,11 @@ def reply(call, attempt):
     assert sum(r["sorter_confidence"] == "75" for r in rows) == 4
     for name in ("report.md", "report.tex"):
         text = (public / name).read_text()
+        opening = text.split("Results", 1)[0]
+        for group, row in t.plan["sorting"]["supposes"].get("groups", {}).items():
+            assert f"In {group}, we suppose about 1 mistake in 100 messages. {row['source']}" in opening
+        assert "are enough for the interval to contain zero" not in opening
+        assert "So mistakes of the sorting alone could explain this result." not in opening
         assert limit in text
         assert "No confidence number was tested for this question." in text
         assert "The interval does not count the mistakes of the sorting." in text

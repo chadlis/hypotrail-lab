@@ -89,7 +89,7 @@ def _assumptions(report: Json) -> Iterator[Block]:
         rate = row["mistakes_in_100"]
         noun = "mistake" if rate == 1 else "mistakes"
         text = f"In {name}, we suppose about {rate} {noun} in 100 messages. {row['source']}"
-        if settings["level"] in ("automatic", "flagged") and report["look"]:
+        if settings["level"] in ("automatic", "flagged") and report["result"] in ("found", "fragile"):
             threshold = settings["condition_in_100"]
             text += f" About {threshold:.1f} in 100, in one group only, are enough for the interval to contain zero."
             if rate >= threshold:
