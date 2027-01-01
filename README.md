@@ -61,6 +61,13 @@ study report --final --second tests/second.py
 cat "$demo/work/public/report.md"
 ```
 
+The example removes weather clauses when it can keep the choice, numbers
+and protected words intact. Otherwise it replaces the weather words with
+`[...]`. Every sorting session gets the same notice. For each group,
+`words_removed` counts readable messages whose displayed text changed.
+`with_mark` counts messages containing the mark. Each such message also
+counts once in `not_blind`, even if another check broke the blind too.
+
 Before release, run `study next` again. Calculate the requested count and
 enter it with `study next --done count-games --value NUMBER`. For guidance
 from an agent, copy the two files in `guide/` into the project folder.
@@ -76,6 +83,9 @@ fix, keep the old cases and add a case the old reader gets wrong. Run and
 measure again to pick up any newly readable games. The next final report
 includes the earlier results. Once you have seen a final report, giving
 another label in that run makes the comparison exploratory.
+During blind sorting, a revised instruction can reuse group names and
+numbers from the passages it replaces in the same file. Adding both a
+new group name and a new number in one passage triggers `LEAK`.
 
 The example uses a **test stand-in** in `tests/second.py`. A real study
 needs an independently written calculation. Keep `work/closed` private.
@@ -94,7 +104,44 @@ each fingerprint. The trail records the accepted fingerprints and reason.
 You can accept matches in answers and in the prompts recorded under
 `messages` and `sent`. Matches in other call fields always block release.
 
+## Using Anthropic
+
+Install `python -m pip install -e '.[anthropic]'` and supply
+`ANTHROPIC_API_KEY` through the environment. Keep the key out of the
+study and command line. Before freezing, set each role's company to
+`Anthropic`, use the exact model ID, and check prices, tries and the
+money ceiling. The only settings are `max_tokens` and optional `effort`.
+Setting `effort` requests adaptive thinking and saves the summary as
+`reasoning` in the private journal.
+
+Use `--provider anthropic` for both `run` and `measure`. These commands
+can incur charges. Each command checks all model IDs for free before
+sending paid requests. A mismatch gives `NO_REAL_PROVIDER`. Each try
+makes one request. Rate limits and server errors incur a short, increasing
+wait. On `PROVIDER_STOPPED`, check access and settings, then repeat the
+command. Only the failed request used a try.
+
+Helpers may return a JSON object alone or in a single code block with
+an optional `json` tag. The journal always keeps the original response.
+
+## When a call has no known outcome
+
+If `run` or `measure` returns `PENDING`, repeat the command to try a
+lookup. Anthropic has no lookup. The author can choose to continue by
+adding `--give-up --reason "Connection dropped"` to the same command.
+Hypotrail tries every available lookup first. Each unresolved call then
+uses one try and its maximum cost counts as spent because it may have
+been billed. The command retries only if the plan allows another try.
+
+Use a reason safe to publish, without secrets, group names or numbers.
+The final `report.json` gives the total across runs in `given_up` and
+the distinct reasons in `give_up_reasons`. The journal records a
+`given_up` event for each affected call.
+
+## Tests
+
 For Inspect's scripted mock, install `python -m pip install -e '.[inspect,test]'`
 and use `--provider inspect:mockllm/model` for both run and measure in a
 fresh demo. This extra is needed for the full test suite. Run
 `python -m pytest -q` and `mypy --strict` from the project root.
+The Anthropic tests use a pretend client and need no key or SDK.
