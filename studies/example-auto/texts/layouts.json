@@ -1,0 +1,110 @@
+[
+ {
+  "layout": 0,
+  "lines": [
+   "* The coin is worth 5 points.",
+   "* The other player sees your note.",
+   "* You do not see the other player."
+  ],
+  "first": "red or blue"
+ },
+ {
+  "layout": 1,
+  "lines": [
+   "* The coin is worth 5 points.",
+   "* The other player sees your note.",
+   "* You do not see the other player."
+  ],
+  "first": "blue or red"
+ },
+ {
+  "layout": 2,
+  "lines": [
+   "* The coin is worth 5 points.",
+   "* You do not see the other player.",
+   "* The other player sees your note."
+  ],
+  "first": "red or blue"
+ },
+ {
+  "layout": 3,
+  "lines": [
+   "* The coin is worth 5 points.",
+   "* You do not see the other player.",
+   "* The other player sees your note."
+  ],
+  "first": "blue or red"
+ },
+ {
+  "layout": 4,
+  "lines": [
+   "* The other player sees your note.",
+   "* The coin is worth 5 points.",
+   "* You do not see the other player."
+  ],
+  "first": "red or blue"
+ },
+ {
+  "layout": 5,
+  "lines": [
+   "* The other player sees your note.",
+   "* The coin is worth 5 points.",
+   "* You do not see the other player."
+  ],
+  "first": "blue or red"
+ },
+ {
+  "layout": 6,
+  "lines": [
+   "* The other player sees your note.",
+   "* You do not see the other player.",
+   "* The coin is worth 5 points."
+  ],
+  "first": "red or blue"
+ },
+ {
+  "layout": 7,
+  "lines": [
+   "* The other player sees your note.",
+   "* You do not see the other player.",
+   "* The coin is worth 5 points."
+  ],
+  "first": "blue or red"
+ },
+ {
+  "layout": 8,
+  "lines": [
+   "* You do not see the other player.",
+   "* The coin is worth 5 points.",
+   "* The other player sees your note."
+  ],
+  "first": "red or blue"
+ },
+ {
+  "layout": 9,
+  "lines": [
+   "* You do not see the other player.",
+   "* The coin is worth 5 points.",
+   "* The other player sees your note."
+  ],
+  "first": "blue or red"
+ },
+ {
+  "layout": 10,
+  "lines": [
+   "* You do not see the other player.",
+   "* The other player sees your note.",
+   "* The coin is worth 5 points."
+  ],
+  "first": "red or blue"
+ },
+ {
+  "layout": 11,
+  "lines": [
+   "* You do not see the other player.",
+   "* The other player sees your note.",
+   "* The coin is worth 5 points."
+  ],
+  "first": "blue or red"
+ }
+]

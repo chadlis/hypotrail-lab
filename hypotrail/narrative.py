@@ -258,7 +258,7 @@ def _comparison(study: Study, steps: list[Json], totals: Totals, report: Json | 
             if step["step"] in dates:
                 add(dates[step["step"]], "No fixed date", _time(step))
     add("Games", totals.planned, totals.games, report is not None and totals.planned != totals.games)
-    first = sum(plan["hand_labels"]["first"].values())
+    first = sum(plan["hand_labels"].get("first", {}).values())
     add("Hand labels", totals.asked or first, totals.labels)
     ceiling = plan["money"]["ceiling"]
     add("Money", f"At most {money(ceiling)}" if ceiling is not None else "Open", f"{money(totals.spent)} spent")

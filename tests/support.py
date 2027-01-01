@@ -11,14 +11,15 @@ def git(repo: Path, *args: str) -> str:
 
 
 class Trial:
-    def __init__(self, base: Path, *, guided: bool = False, short: bool = False) -> None:
+    def __init__(self, base: Path, *, guided: bool = False, short: bool = False, auto: bool = False) -> None:
         self.study = base / "study"
         self.work = base / "work"
         self.remote = base / "remote.git"
         self.provider = "fake:tests/fake.py"
-        shutil.copytree(Path("studies/example-short" if short else "studies/example"), self.study)
+        example = "example-auto" if auto else "example-short" if short else "example"
+        shutil.copytree(Path("studies", example), self.study)
         self.plan: dict[str, Any] = json.loads((self.study / "plan.json").read_text())
-        if not guided:
+        if not guided and not auto:
             self.plan.update(method="none", preparation=[], by_hand=[])
             for name in ("practice.json", "requirements.json"):
                 (self.study / name).unlink()
@@ -27,7 +28,8 @@ class Trial:
 
     def small(self) -> None:
         self.plan["stages"][0].update(layouts=2, repeats=2)
-        self.plan["hand_labels"].update(first={"plain": 2, "note": 2}, again=2)
+        if "sorting" not in self.plan:
+            self.plan["hand_labels"].update(first={"plain": 2, "note": 2}, again=2)
         self.plan["checks"][0]["limit"] = 0.25
 
     def add_choice_case(self, text: str, choice: str | None) -> None:

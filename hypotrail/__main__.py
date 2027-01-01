@@ -3,7 +3,7 @@ import fcntl
 import json
 import os
 import secrets
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from copy import copy
 from pathlib import Path
 from typing import NoReturn
@@ -19,7 +19,7 @@ from .report import report
 from .run import run_games
 from .study import Freeze, Json, Refusal, State, Study, require_no, rows
 from .trail import Trail
-from .validation import open_fields, validate
+from .validation import open_fields, sorting_fields, validate
 
 
 def check_plan(root: Path, state: State) -> tuple[Study, Json]:
@@ -133,7 +133,16 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
                 return broken_plan(error)
             raise
     elif args.command == "freeze":
-        study = Study(args.study, state.checked, "NOT_CHECKED")
+        try:
+            study = Study(args.study, state.checked, "NOT_CHECKED")
+        except Refusal as error:
+            if error.code == "NOT_CHECKED":
+                # Check the assumptions without executing an unchecked functions.py.
+                with suppress(OSError, ValueError, LookupError, TypeError, OverflowError):
+                    plan = json.loads((args.study / "plan.json").read_bytes())
+                    if isinstance(plan, dict) and "sorting" in plan and (missing := sorting_fields(plan)):
+                        raise Refusal("PLAN_INCOMPLETE", f"Check {missing}.") from None
+            raise
     elif not state.freezes:
         raise Refusal("NOT_FROZEN", "Freeze the study first.")
     else:

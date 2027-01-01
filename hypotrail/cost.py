@@ -29,11 +29,12 @@ def exchange(choices: list[str], text: str) -> str:
 
 def helper_cases(study: Study, second: bool) -> Iterator[Case]:
     sorter = study.known["sorter"]["second" if second else "first"]
-    for swapped in (False, True):
-        for i, example in enumerate(sorter):
-            if swapped:
-                example = {k: exchange(study.plan["choices"], v) for k, v in example.items()}
-            yield Case("sorter", i, example, swapped)
+    for role in study.sorters:
+        for swapped in (False, True):
+            for i, example in enumerate(sorter):
+                if swapped:
+                    example = {k: exchange(study.plan["choices"], v) for k, v in example.items()}
+                yield Case(role, i, example, swapped)
     for role in ("chain", *study.helpers):
         if role == "sorter":
             continue
@@ -51,6 +52,12 @@ def maximum(study: Study, role: str, text: str, extra: int = 0) -> Decimal:
     return price(model, len(text.encode()) + 200 + extra, model["settings"]["max_tokens"])
 
 
+def _after_chain(study: Study) -> tuple[str, ...]:
+    """Reserve every final reader, even the one used only on flagged messages."""
+    extra = study.sorters[1:]
+    return (*extra, "guesser") if study.shorten else extra
+
+
 def _short_inputs(study: Study, message: str | None) -> dict[tuple[str, int], tuple[int, int]]:
     """Bounds for {message} and {hidden_message}, including both possible repairs."""
     def limit(role: str) -> int:
@@ -65,7 +72,8 @@ def _short_inputs(study: Study, message: str | None) -> dict[tuple[str, int], tu
         turns["checker", turn] = (whole, short)
     turns["sorter", 1] = (whole, 0)
     turns["sorter", 2] = turns["sorter", 3] = (short, 0)
-    turns["guesser", 1] = (max(whole, short), 0)
+    for role in _after_chain(study):
+        turns[role, 1] = (max(whole, short), 0)
     return turns
 
 
@@ -73,7 +81,7 @@ def helpers(study: Study, message: str | None = None) -> dict[tuple[str, int], D
     if study.shorten:
         bounds = {}
         for (role, turn), (shown, prior) in _short_inputs(study, message).items():
-            template = study.text(study.plan["instructions"][role])
+            template = study.instruction_template(role)
             extra = shown * template.count("{message}") + prior * template.count("{hidden_message}")
             bounds[role, turn] = maximum(study, role, study.instruction(role, ""), extra)
         return bounds
@@ -89,6 +97,8 @@ def helpers(study: Study, message: str | None = None) -> dict[tuple[str, int], D
     for turn in range(2, study.plan["hiding"]["repairs"] + 2):
         costs["namer", turn] = max(name, estimate("namer", False, 1))
         costs["checker", turn] = check
+    for role in _after_chain(study):
+        costs[role, 1] = estimate(role, False, 1)
     return costs
 
 
@@ -96,7 +106,8 @@ def known_costs(study: Study, case: Case) -> dict[tuple[str, int], Decimal]:
     example = case.example
     if case.role == "chain":
         chain = helpers(study, example["message"])
-        chain.pop(("guesser", 1), None)
+        for role in _after_chain(study):
+            del chain[role, 1]
         return chain
     prompt = study.instruction(case.role, example["message"], example.get("hidden_message", ""))
     return {(case.role, 1): maximum(study, case.role, prompt)}
@@ -119,12 +130,13 @@ def estimate(study: Study, second: bool) -> Json:
     repeats = study.stage["repeats"]
     layouts = study.stage["layouts"]
     cases = list(helper_cases(study, second))
+    final = _after_chain(study)
     if study.shorten:
-        chain = sum(study.tries(role) for role, _ in _short_inputs(study, None) if role != "guesser")
+        chain = sum(study.tries(role) for role, _ in _short_inputs(study, None) if role not in final)
     else:
         passes = 1 + study.plan["hiding"]["repairs"]
         chain = passes * (study.tries("namer") + study.tries("checker")) + study.tries("sorter")
-    game = 2 * study.tries("tested") + chain + (study.tries("guesser") if study.shorten else 0)
+    game = 2 * study.tries("tested") + chain + sum(study.tries(role) for role in final)
     calls = len(study.groups) * layouts * repeats * game
     calls += sum(chain if case.role == "chain" else study.tries(case.role) for case in cases)
 
