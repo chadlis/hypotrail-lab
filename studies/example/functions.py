@@ -4,7 +4,7 @@ from itertools import product
 from math import sqrt
 from statistics import NormalDist
 
-from hypotrail.study import Counts, Decision, Json, Sorting, Study
+from hypotrail.study import NO_OTHER_TEXT, Counts, Decision, Json, Sorting, Study
 
 
 def cases(study: Study) -> bool:
@@ -74,6 +74,8 @@ def _hide(study: Study, message: str, words: list[str]) -> str:
         return "".join(kept)
 
     shown = re.sub(r"[^\r\n]+", hide_line, message)
+    if not shown.strip():
+        return NO_OTHER_TEXT
     return re.sub(f"(?:{re.escape(mark)})+", lambda m: mark, shown)
 
 

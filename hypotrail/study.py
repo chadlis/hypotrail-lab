@@ -11,6 +11,7 @@ from types import ModuleType
 from typing import Any
 
 Json = dict[str, Any]
+NO_OTHER_TEXT = "(The message has no other text.)"
 
 
 class Refusal(Exception):

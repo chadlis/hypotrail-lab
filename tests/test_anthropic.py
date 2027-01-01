@@ -137,9 +137,22 @@ def test_one_request_per_try_and_answer(trial: Trial, sdk: Mock, effort: bool) -
 
 
 class StatusError(Exception):
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, retry_after: str = "") -> None:
         super().__init__("pretend-key")
         self.status_code = status
+        self.response = SimpleNamespace(headers={"retry-after": retry_after} if retry_after else {})
+
+
+@pytest.mark.parametrize(("error", "reason"), [
+    (StatusError(401), "HTTP 401"), (StatusError(404), "HTTP 404"),
+    (ConnectionError("pretend-key"), "no connection"),
+])
+def test_model_retrieval_reason(trial: Trial, sdk: Mock, error: Exception, reason: str) -> None:
+    trial.start()
+    sdk.Anthropic.return_value.models.retrieve.side_effect = error
+    message = request(trial, "NO_REAL_PROVIDER")
+    assert "tested" in message and reason in message
+    assert not trial.log("calls")
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404])
@@ -156,15 +169,20 @@ def test_stop_counts_one_try_then_resumes(trial: Trial, sdk: Mock, status: int) 
     assert [row["attempt"] for row in sent] == [1, 2] + [1] * 15
 
 
-def test_transient_errors_wait_then_retry(trial: Trial, sdk: Mock) -> None:
+@pytest.mark.parametrize(("headers", "seconds"), [
+    (("", "", ""), (5, 10, 20)), (("7", "120", "invalid"), (7, 60, 20)),
+])
+def test_transient_errors_wait_then_retry(trial: Trial, sdk: Mock, headers: tuple[str, ...],
+                                          seconds: tuple[int, ...]) -> None:
+    trial.plan["models"]["tested"]["tries"] = 4
     trial.start()
     create = sdk.Anthropic.return_value.messages.create
-    create.side_effect = [StatusError(429), StatusError(529), create.return_value, create.return_value]
+    failures = [StatusError(code, header) for code, header in zip((429, 529, 500), headers)]
+    create.side_effect = [*failures, create.return_value, create.return_value]
     with patch("time.sleep") as wait:
         request(trial, "STOPPED", "--stop-after", "1")
-    first, second = wait.call_args_list
-    assert 0 < first.args[0] < second.args[0]
-    assert [row["event"] for row in trial.log("calls")[1::2]] == ["error", "error", "answered", "answered"]
+    assert wait.call_args_list == [call(delay) for delay in seconds]
+    assert [row["event"] for row in trial.log("calls")[1::2]] == ["error"] * 3 + ["answered"] * 2
 
 
 @pytest.mark.parametrize("failure", [TimeoutError, ConnectionError])

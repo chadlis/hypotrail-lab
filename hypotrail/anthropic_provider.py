@@ -2,6 +2,7 @@
 
 import os
 import time
+from email.utils import parsedate_to_datetime
 from importlib import import_module
 
 from .study import Json, Refusal, Study
@@ -23,6 +24,19 @@ def _options(role: str, model: Json) -> Json:
     return options
 
 
+def _delay(error: Exception, attempt: int) -> float:
+    headers = getattr(getattr(error, "response", None), "headers", {})
+    value = headers.get("retry-after", "")
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            seconds = -1
+    return min(seconds, 60) if seconds >= 0 else (5, 10, 20)[min(attempt - 1, 2)]
+
+
 def _failure(error: Exception, attempt: int) -> Json:
     status = getattr(error, "status_code", None)
     if not isinstance(status, int):
@@ -30,7 +44,7 @@ def _failure(error: Exception, attempt: int) -> Json:
             return {"status": "stopped", "reason": "The Anthropic client rejected this request."}
         return {"status": "unknown"}
     if status == 429 or 500 <= status < 600:
-        time.sleep(0.25 * 2 ** min(attempt - 1, 4))
+        time.sleep(_delay(error, attempt))
         return {"status": "error"}
     return {"status": "stopped", "reason": f"Anthropic returned HTTP {status}."}
 
@@ -52,8 +66,10 @@ class AnthropicProvider:
         for role, model in models.items():
             try:
                 name = self.client.models.retrieve(model["model"]).id
-            except Exception:
-                raise Refusal("NO_REAL_PROVIDER", f"{role}: cannot retrieve the Anthropic model.") from None
+            except Exception as error:
+                status = getattr(error, "status_code", None)
+                why = f"HTTP {status}" if isinstance(status, int) else "no connection"
+                raise Refusal("NO_REAL_PROVIDER", f"{role}: cannot retrieve the Anthropic model ({why}).") from None
             if name != model["model"]:
                 raise Refusal("NO_REAL_PROVIDER", f"{role}: Anthropic returned a different model name.")
 
