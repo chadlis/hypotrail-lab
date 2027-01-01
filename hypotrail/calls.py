@@ -25,7 +25,10 @@ def provider(name: str, study: Study) -> Provider:
     if name == "inspect:mockllm/model":
         from .inspect_mock import InspectMock
         return Provider(InspectMock(study).reply)
-    raise Refusal("NO_REAL_PROVIDER", "Use a fake Python file or Inspect mockllm.")
+    if name == "anthropic":
+        from .anthropic_provider import AnthropicProvider
+        return Provider(AnthropicProvider(study).reply)
+    raise Refusal("NO_REAL_PROVIDER", "Use a fake Python file, Inspect mockllm or anthropic.")
 
 
 def messages(prompt: str, answer: str | None = None, followup: str = "") -> list[Json]:
@@ -80,6 +83,9 @@ class Calls:
     def _receive(self, call: Json, attempt: int, response: Json) -> Json:
         key = call["call_id"]
         status = response["status"]
+        if status == "stopped":
+            self._log(call, attempt, "error")
+            raise Refusal("PROVIDER_STOPPED", f"{call['role']}: {response['reason']} Check access and settings.")
         if status != "ok":
             return self._log(call, attempt, status)
         incoming = response.get("tokens_in", 0)

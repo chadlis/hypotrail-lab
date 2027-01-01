@@ -8,6 +8,7 @@ version = "0.1.0"
 requires-python = ">=3.11"
 
 [project.optional-dependencies]
+anthropic = ["anthropic==2.25.0"]
 inspect = ["inspect-ai==0.3.299"]
 test = ["pytest", "mypy"]
 

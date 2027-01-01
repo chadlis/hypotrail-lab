@@ -106,10 +106,11 @@ def run_games(study: Study, state: State, trail: Trail, name: str, new: bool,
         problems.append(("STAGE_CLOSED", "This run has already ended."))
     require_no(problems)
     trail.preflight("start", reason=reason)
+    transport = provider(name, study)
     starting = previous is None or new
     if starting:
         state = start_run(state, reason)
-    calls = Calls(study, state, provider(name, study))
+    calls = Calls(study, state, transport)
     calls.recover()
     missing, remaining, known = plan_run(calls, state)
     if starting:

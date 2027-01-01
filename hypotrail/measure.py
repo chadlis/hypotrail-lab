@@ -169,7 +169,7 @@ def measure(study: Study, state: State, trail: Trail, name: str) -> tuple[str, s
                for group in readable):
             raise Refusal("HELPER_FAILED", "The sorter failure limit was exceeded.")
     except Refusal as error:
-        if error.code not in ("PENDING", "MONEY"):
+        if error.code not in ("PENDING", "MONEY", "PROVIDER_STOPPED"):
             run.failure = error.code
             if error.code == "HELPER_FAILED" and calls.revision not in run.helper_failures:
                 run.helper_failures.append(calls.revision)
