@@ -9,6 +9,7 @@ from collections import Counter
 from dataclasses import asdict, replace
 from pathlib import Path
 
+from .fields import HIDING_COUNTS
 from .labels import Labels
 from .proofs import Proofs
 from .study import Counts, Decision, Json, Refusal, State, Study, rows
@@ -56,6 +57,14 @@ def count(study: Study, state: State, labels: list[Json]) -> tuple[dict[str, Cou
             doubts=author.get("doubt", False) + repeat.get("doubt", False),
             again_changed=bool(repeat) and author["value"] != repeat["value"],
         )
+        if "method" in study.plan["hiding"]:
+            whole, guess = row.get("model_value_whole"), row.get("guess")
+            expected = "without" if game["group"] == study.groups[0] else "with"
+            metrics.update(
+                changed_hint=row.get("first_change") == "hint", changed_answer=row.get("first_change") == "answer",
+                still_changed=row.get("final_change") == "answer", model_wrong_whole=whole in choices and whole != chosen,
+                guessed=guess is not None, guessed_right=guess == expected,
+            )
         row.update(metrics, counts=game["run"] == current, blind=blind,
                    first=author.get("value") if first else None,
                    rest=author.get("value") if not first else None, again=repeat.get("value"))
@@ -89,6 +98,25 @@ def compare(second: Path | None, study: Study, state: State, answer: Decision) -
     raise Refusal("PROGRAMS_DISAGREE", "The independent calculation did not confirm the result.")
 
 
+def _hiding_check(study: Study, groups: dict[str, Counts]) -> Json:
+    pair = study.plan["comparisons"][0]
+    x, y = groups[pair["x"]], groups[pair["y"]]
+    check: Json = dict(
+        gap_short=x.model_wrong / x.readable - y.model_wrong / y.readable,
+        gap_whole=x.model_wrong_whole / x.readable - y.model_wrong_whole / y.readable,
+        guess_score=None, guess_low=None, guess_high=None,
+    )
+    if x.guessed and y.guessed:
+        score = (x.guessed_right / x.guessed + y.guessed_right / y.guessed) / 2
+        variance = 0.0
+        for g in (x, y):
+            p = (g.guessed_right + 1) / (g.guessed + 2)
+            variance += p * (1 - p) / (g.guessed + 2) / 4
+        margin = 1.96 * math.sqrt(variance)
+        check.update(guess_score=score, guess_low=max(0, score - margin), guess_high=min(1, score + margin))
+    return check
+
+
 def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decision | None) -> Json:
     run = state.runs[-1]
     result = answer.decision if answer else "too_many_lost"
@@ -97,8 +125,11 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
         fields = asdict(counts)
         if answer is None:
             keys = ("planned", "readable", "lost", "lost_reasons", "cut", "words_removed",
-                    "copied_choice", "hand_wrong_if_kept")
+                    "copied_choice", "hand_wrong_if_kept", *HIDING_COUNTS)
             fields = {k: fields[k] for k in keys}
+        if "method" not in study.plan["hiding"]:
+            for key in HIDING_COUNTS:
+                del fields[key]
         totals[group] = fields
     reasons = [row["reason"] for row in rows(state.closed / "calls.jsonl") if row["event"] == "given_up"]
     data: Json = {
@@ -117,6 +148,8 @@ def summary(study: Study, state: State, groups: dict[str, Counts], answer: Decis
                     for f in state.freezes],
         "groups": totals,
     }
+    if study.shorten and answer:
+        data["hiding_check"] = _hiding_check(study, groups)
     data["by_hand"] = Proofs(study, state, data).summary()
     return data
 

@@ -337,6 +337,12 @@ class Counts:
     hand_wrong: int = 0
     doubts: int = 0
     again_changed: int = 0
+    changed_hint: int = 0
+    changed_answer: int = 0
+    still_changed: int = 0
+    model_wrong_whole: int = 0
+    guessed: int = 0
+    guessed_right: int = 0
 
 
 @dataclass(frozen=True)
