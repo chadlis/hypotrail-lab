@@ -179,9 +179,9 @@ def test_transient_errors_wait_then_retry(trial: Trial, sdk: Mock, headers: tupl
     create = sdk.Anthropic.return_value.messages.create
     failures = [StatusError(code, header) for code, header in zip((429, 529, 500), headers)]
     create.side_effect = [*failures, create.return_value, create.return_value]
-    with patch("time.sleep") as wait:
+    with patch("hypotrail.anthropic_provider.time") as clock:
         request(trial, "STOPPED", "--stop-after", "1")
-    assert wait.call_args_list == [call(delay) for delay in seconds]
+    assert clock.sleep.call_args_list == [call(delay) for delay in seconds]
     assert [row["event"] for row in trial.log("calls")[1::2]] == ["error"] * 3 + ["answered"] * 2
 
 
