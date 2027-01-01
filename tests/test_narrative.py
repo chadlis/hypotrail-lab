@@ -3,7 +3,7 @@ from pathlib import Path
 
 from hypotrail.narrative import Totals, document
 from hypotrail.study import Counts, Json, Study
-from hypotrail.writers import Box, Gap, Heading, Table, markdown
+from hypotrail.writers import Box, Gap, Heading, Paragraph, Table, latex, markdown
 
 
 def steps(*names: str) -> list[Json]:
@@ -26,15 +26,37 @@ def test_open_totals_and_an_earlier_public_result() -> None:
         assert private not in text
 
 
-def test_final_counts_limitations_and_release_annex() -> None:
-    study = Study(Path("studies/example"))
+def final_report() -> Json:
     group = asdict(Counts(24, 24, 0, {}, 0, hand_checked=24, hand_wrong=6))
-    report: Json = dict(
+    return dict(
         sentence="We did not find a drop.", result="not_found", look=2, status="confirmatory",
         groups={"plain": group, "note": group}, gap_range=[0, 0], low=-0.13, high=0.13,
         probability_of_a_drop={"open": [0.5, 0.5]}, disagreements=1,
         runs=[dict(number=1, reason="", counts=True)], freezes=[], given_up=0,
         give_up_reasons=[], first_helper_test_failed=False, by_hand=[])
+
+
+def test_layouts_compare_with_the_first_in_each_group() -> None:
+    study = Study(Path("studies/example"))
+    study.layouts = [dict(first="red or blue", lines=lines) for lines in (
+        ["Anchor", "Original"], ["Anchor", "Changed"], ["Anchor", "Original"],
+        ["Anchor"], ["Anchor", "Original", "Extra"])]
+    study.stage["layouts"] = len(study.layouts)
+    blocks = document(study, steps("final"), Totals(48, 48, 54, 54, 0), [], final_report())
+    for group in study.groups:
+        for i in (0, 3, 4):
+            prompt = study.functions.build(study, i, group)
+            assert Paragraph(f"Layout {i + 1}\n{prompt}") in blocks
+    for text in (markdown(blocks), latex(blocks)):
+        assert "only the numbered lines" in text
+        assert text.count("Layout 2, line 4 — Changed") == 2
+        assert text.count("Layout 3 matches layout 1.") == 2
+        assert text.count("Anchor") == 6
+
+
+def test_final_counts_limitations_and_release_annex() -> None:
+    study = Study(Path("studies/example"))
+    report = final_report()
     totals = Totals(48, 48, 54, 54, 0.5)
     log = steps("freeze", "start", "end", "measure", "sort", "look", "final")
     labels = {"the author": 11, "invented/sorter": 43}

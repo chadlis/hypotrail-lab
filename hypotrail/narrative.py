@@ -279,11 +279,28 @@ def _checks(study: Study, report: Json) -> Iterator[Block]:
     yield Paragraph(study.plan["sentences"]["date"])
 
 
+def _layouts(study: Study, group: str) -> Iterator[Paragraph]:
+    prompt = study.functions.build(study, 0, group)
+    yield Paragraph("Layout 1\n" + prompt)
+    first = prompt.splitlines()
+    for i in range(1, study.stage["layouts"]):
+        title = f"Layout {i + 1}"
+        prompt = study.functions.build(study, i, group)
+        lines = prompt.splitlines()
+        if len(lines) != len(first):
+            yield Paragraph(f"{title}\n{prompt}")
+            continue
+        changes = [f"{title}, line {n} — {line or '(blank)'}"
+                   for n, (old, line) in enumerate(zip(first, lines), 1) if old != line]
+        yield Paragraph("\n".join(changes) or f"{title} matches layout 1.")
+
+
 def _annexes(study: Study, report: Json, wrong: list[str] | None) -> Iterator[Block]:
+    yield Paragraph("For each group, layout 1 and layouts with more or fewer lines appear in full, "
+                    "while the others show only the numbered lines that differ from layout 1.")
     for name in study.groups:
         yield Heading(f"What the model reads — {name}", 3)
-        for layout in range(study.stage["layouts"]):
-            yield Paragraph(f"Layout {layout + 1}\n" + study.functions.build(study, layout, name))
+        yield from _layouts(study, name)
     yield Heading("Second turn in both groups", 3)
     yield Paragraph(study.text(study.plan["texts"]["step2"]))
     yield Heading("Messages marked wrong by hand", 3)
