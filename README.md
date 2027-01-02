@@ -1,8 +1,9 @@
 # Hypotrail
 
 Hypotrail runs a two-group text study. It checks the plan, records model
-calls and costs, and shows messages for hand sorting without group names.
-A second calculation must agree before the results can be published.
+calls and costs, and hides clues about the group before the messages are
+sorted. A person, models or both can sort them. A second calculation must
+agree before the results can be published.
 
 ## Try the invented study
 
@@ -127,6 +128,7 @@ For `automatic` and `flagged`, include each group's assumed rate and source.
 Choose each confidence cutoff and the `solid_from` threshold for the
 specific model and task. Neither has a universal default. The report
 shows how many net mistakes in either group could erase the result.
+If this number is below `solid_from`, the result is called `fragile`.
 
 To use `autosort` alone, copy its folder. Supply one rule and a mapping
 of sorter names to cutoffs for each question. This example uses a
@@ -216,7 +218,13 @@ study and command line. Before freezing, set each role's company to
 `Anthropic`, use the exact model ID, and check prices, tries and the
 money ceiling. The only settings are `max_tokens` and optional `effort`.
 Setting `effort` requests adaptive thinking and saves the summary as
-`reasoning` in the private journal.
+`reasoning` in the private journal. This is the only real provider for
+now, so every role must use a Claude model.
+
+The ceiling must cover the worst case, not the expected cost. Hypotrail
+reserves the highest cost of the calls before it sends them, so a study
+can stop with `MONEY` after spending little. `study check` gives the
+highest cost of the whole study and warns if it is above the ceiling.
 
 Use `--provider anthropic` for both `run` and `measure`. These commands
 can incur charges. Each command checks all model IDs for free before
