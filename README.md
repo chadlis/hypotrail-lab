@@ -55,17 +55,21 @@ study report --final --second tests/second.py               # write the report
 head -n 10 "$demo/work/public/report.md"
 ```
 
-The report starts with the answer:
+The command prints the first lines of the report. Here is its first page:
 
-> We found a drop, if the sorting makes fewer than 25.0 mistakes in 100 messages in one group only.
->
-> plain — 12 wrong out of 24 readable games (50.0%) in the main count.
->
-> note — 0 wrong out of 24 readable games (0.0%) in the main count.
->
-> Gap at look 1 (plain minus note) — 50.0 points, interval from 29.4 to 70.6.
+[![First page of the demo report: 12 wrong notes out of 24 without the sentence, 0 out of 24 with it](docs/example-report.png)](docs/example-report.pdf)
 
 `plain` is the group without the sentence, and `note` the group with it. The interval is the range of gaps that the data allow. The script lies on purpose in half of the `plain` games, so this result says nothing about real models.
+
+The full report ([PDF](docs/example-report.pdf), [Markdown](docs/example-report.md)) also gives:
+
+| Part | What you find there |
+| --- | --- |
+| Results | The counts for each group, and the lost messages |
+| Method | The models, and how the messages were hidden and sorted |
+| Limits | What was not checked, and how many sorting mistakes would erase the result |
+| Planned and done | What the plan said, what really happened, and the money spent |
+| Annexes | The frozen plan and all the prompts |
 
 Lost? `study next` always tells you the next step, and who does it.
 
@@ -81,7 +85,7 @@ Lost? `study next` always tells you the next step, and who does it.
 | 6. Compare | `report --look` | The gap between the groups is calculated, and a second program must agree. |
 | 7. Report | `report --final` | The report is written in Markdown, and in PDF if LaTeX is installed. |
 
-The plan also says who sorts the messages: models only, a person only, or models with a person who checks some of them. The report gives the [limit of each choice](docs/guide.md#choose-how-much-to-check-by-hand).
+The plan also says who sorts the messages: models only, a person only, or models with a person who checks some of them. The report gives the [limit of each choice](docs/guide.md#sort-with-models).
 
 ## Architecture
 
