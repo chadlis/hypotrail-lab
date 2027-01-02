@@ -1,5 +1,9 @@
 # Hypotrail
 
+> **Exploratory tool.** Hypotrail is a work in progress. It has only been
+> tried on invented studies, and its rules can still change. Do not rely
+> on it alone for a conclusion.
+
 Hypotrail runs a two-group text study. It checks the plan, records model
 calls and costs, and hides clues about the group before the messages are
 sorted. A person, models or both can sort them. A second calculation must
