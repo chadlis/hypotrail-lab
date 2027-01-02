@@ -105,7 +105,9 @@ def test_alarm_correction_requires_pass_and_sorts_again(tmp_path: Path, again: b
     t.measure("SORTERS_DISAGREE")
     assert len(t.log("calls")) == before
     rule = t.study / t.plan["instructions"]["rule"]
-    rule.write_text(rule.read_text() + "\nRead only this game.")
+    original = rule.read_text()
+    corrected = original + "\nRead only this game."
+    rule.write_text(corrected)
     t.cli("check")
     t.cli("freeze", "--remote", str(t.remote), "--seen", "alarm", "--reason", "clarify rule",
           expect="PLAN_INCOMPLETE")
@@ -113,6 +115,11 @@ def test_alarm_correction_requires_pass_and_sorts_again(tmp_path: Path, again: b
     record = json.loads(path.read_text())
     record["passes"].append(record["passes"][0] | {"new_points": 0})
     path.write_text(json.dumps(record))
+    rule.write_text(original)
+    t.cli("check")
+    t.cli("freeze", "--remote", str(t.remote), "--seen", "alarm", "--reason", "only a pass",
+          expect="PLAN_INCOMPLETE")
+    rule.write_text(corrected)
     t.revise("clarify rule")
     if not again:
         t.provider = "fake:tests/fake.py"
@@ -127,6 +134,12 @@ def test_alarm_correction_requires_pass_and_sorts_again(tmp_path: Path, again: b
         assert result["sorting"]["differences"] == result["sorting"]["both_answered"] == 8
         assert all(result[field] is None for field in ("gap_range", "low", "high", "probability_of_a_drop"))
         assert "erase" not in result["sorting"] and "against" not in result["sorting"]
+        t.plan["sorting"]["answer"] = "main"
+        del t.plan["sentences"]["too_much_disagreement"]
+        t.save()
+        t.cli("check")
+        t.cli("freeze", "--remote", str(t.remote), "--seen", "alarm", "--reason", "try again",
+              expect="STAGE_CLOSED")
     else:
         result = final(t)
         assert result["sorting"]["differences"] == 0

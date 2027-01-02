@@ -74,13 +74,15 @@ def choice_correction(study: Study, previous: Path) -> bool:
 
 
 def check_revision(study: Study, previous: Path, old: Json, alarm: bool) -> None:
-    if "rule_check" not in old and not study.rule_check:
-        return
     before = json.loads((previous / old["rule_check"]).read_bytes()) if "rule_check" in old else {}
     if alarm:
+        original = copy(study)
+        original.plan, original.files, original.rule_check = old, Study.read_files(previous), before
+        if original.instruction("sorter", "{message}") == study.instruction("sorter", "{message}"):
+            raise Refusal("PLAN_INCOMPLETE", "Correct the sorter instruction or rule after the alarm.")
         passes = before.get("passes", [])
         current = study.rule_check.get("passes", [])
-        if current[:len(passes)] != passes or len(current) <= len(passes):
+        if (passes or current) and (current[:len(passes)] != passes or len(current) <= len(passes)):
             raise Refusal("PLAN_INCOMPLETE", "Add a new pass to the rule check after the alarm.")
     earlier = {p["name"]: p for p in before.get("points", [])}
     for point in study.rule_check.get("points", []):
@@ -114,6 +116,8 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
         if "plan.json" in changes:
             changes.remove("plan.json")
             changes += sorted(k for k in old.keys() | study.plan.keys() if old.get(k) != study.plan.get(k))
+        if changes and state.runs and state.runs[-1].failure == "TOO_MUCH_DISAGREEMENT":
+            raise Refusal("STAGE_CLOSED", "The disagreement limit was exceeded twice. Keep the frozen plan.")
         alarm = bool(state.runs and state.runs[-1].revision == state.runs[-1].alarm_revision)
         check_revision(study, trail.root / f"freeze-{number - 1}", old, alarm)
         paths = study.plan["instructions"]
@@ -152,19 +156,19 @@ def check_unfrozen(root: Path, state: State) -> None:
     plan = json.loads((root / "plan.json").read_bytes())
     if not isinstance(plan, dict):
         return
-    if "sorting" in plan and (missing := sorting_fields(plan)):
-        raise Refusal("PLAN_INCOMPLETE", f"Check {missing}.")
-    if "rule_check" in plan or any(k in plan for k in ("decisions", "reviews", "tries")):
-        files = Study.read_files(root)
-        try:
+    try:
+        if "sorting" in plan and (missing := sorting_fields(plan)):
+            raise Refusal("PLAN_INCOMPLETE", f"Check {missing}.")
+        if any(k in plan for k in ("rule_check", "decisions", "reviews", "tries")):
+            files = Study.read_files(root)
             record = json.loads(files[plan["rule_check"]]) if "rule_check" in plan else {}
             known = json.loads(files[plan["known_cases"]])
             template = files[plan["instructions"]["sorter"]].decode()
             missing = record_fields(plan, record, known, template, first_freeze=not state.freezes)
-        except (ValueError, LookupError, TypeError):
-            missing = "rule_check"
-        if missing:
-            raise Refusal("PLAN_INCOMPLETE", f"Check {missing}.")
+            if missing:
+                raise Refusal("PLAN_INCOMPLETE", f"Check {missing}.")
+    except (AttributeError, ValueError, LookupError, TypeError, OverflowError):
+        raise Refusal("PLAN_INCOMPLETE", "Check the plan and its records.") from None
 
 
 def execute(args: argparse.Namespace) -> tuple[str, str, Json]:

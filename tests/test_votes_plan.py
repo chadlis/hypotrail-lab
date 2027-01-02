@@ -26,6 +26,20 @@ def test_majority_needs_all_settings(tmp_path: Path, field: str) -> None:
     t.freeze(expect="PLAN_INCOMPLETE")
 
 
+@pytest.mark.parametrize("section", ["models", "known_cases"])
+def test_unchecked_freeze_handles_malformed_inputs(tmp_path: Path, section: str) -> None:
+    t = Trial(tmp_path, votes=True)
+    if section == "models":
+        t.plan[section] = None
+        t.save()
+    else:
+        path = t.study / t.plan[section]
+        known = json.loads(path.read_text())
+        known["sorter"]["first"][0] = None
+        path.write_text(json.dumps(known))
+    t.freeze(expect="PLAN_INCOMPLETE")
+
+
 @pytest.mark.parametrize(("key", "value"), [
     ("answer", "vote"), ("third", None), ("if_no_two", "none"), ("if_three_differ", "blue"),
     ("if_three_differ", "unknown"), ("disagreement", {"reason": "Because.", "limit": True}),
