@@ -101,6 +101,48 @@ score averages the two groups’ success rates, giving each group equal
 weight. A score near 50% does not prove that sorting was blind. Another
 reader might spot more clues. Guesses never affect the decision.
 
+## Choose how much to check by hand
+
+Copy `studies/example-auto` to try one look with the fake provider. Run
+`check`, `freeze`, `run`, `measure`, `report --look` and `report --final` as
+above, skipping the hand steps. Then use `study report --release --reason
+"The stage has ended"` to release this invented study to its local trail.
+Plans without `sorting` keep the original two looks.
+
+The sorters work independently. Low confidence, disagreement, a failed
+answer or a changed choice after shortening flags a message. An optional
+third sorter reads only these messages. Its answer takes precedence
+when available. Choose `sorting.level` before freezing.
+
+| Level | Which answers count | What remains uncertain |
+| --- | --- | --- |
+| `automatic` | Model answers throughout | Nobody measures sorting mistakes. |
+| `flagged` | Hand labels on flags, models elsewhere | Confident mistakes shared by the models can stay hidden. |
+| `random` | As for flagged, with extra checks drawn from the rest | The draw bounds the error rate in each group. It leaves the count unchanged and cannot rule out unequal rates. |
+| `all` | Hand labels throughout | The person's own mistakes are unmeasured. |
+
+For `random`, we recommend 50 to 100 extra checks per group. For the other
+levels set `random_per_group` to zero. Write the assumptions in `supposes`.
+For `automatic` and `flagged`, include each group's assumed rate and source.
+Choose each confidence cutoff and the `solid_from` threshold for the
+specific model and task. Neither has a universal default. The report
+shows how many net mistakes in either group could erase the result.
+
+To use `autosort` alone, copy its folder. Supply one rule and a mapping
+of sorter names to cutoffs for each question. This example uses a
+scripted reader. A reader can return `None` if it fails.
+
+```python
+from autosort import Vote, sort_message
+
+def ask(role, message, rule):
+    return Vote("red", 85)
+
+label = sort_message("note-1", "I chose red.", "Which cup was chosen?",
+                     {"reader": None}, None, ask)
+print(label.value, label.flags)
+```
+
 ## What the sorter sees
 
 The example uses `hiding.copied_choice` set to `"remove"`. Before any

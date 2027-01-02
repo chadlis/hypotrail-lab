@@ -193,7 +193,8 @@ class Calls:
                 return None
             remaining = bound * (tries + 1 - attempt)
             # A generated text can occupy more UTF-8 bytes than its token count.
-            if self.study.shorten and remaining > (held := self.ledger.held.get(key, Decimal())):
+            held = self.ledger.held.get(key, Decimal())
+            if (self.study.shorten or self.study.sorting) and remaining > held:
                 self.ledger.reserve({key: remaining - held})
             if self.transport is None:
                 raise NeedsCall

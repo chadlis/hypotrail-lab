@@ -74,8 +74,9 @@ class Study:
             and p.is_file() and p.name != ".DS_Store" and not p.name.endswith(".pyc")
         }
         package = Path(__file__).parent
+        core = [*package.rglob("*.py"), *(package.parent / "autosort").glob("*.py")]
         sources = {p.relative_to(package.parent).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                   for p in sorted(package.rglob("*.py")) if p.is_file()}
+                   for p in sorted(core) if p.is_file()}
         version = f"{sys.version_info.major}.{sys.version_info.minor}"
         self.core = json.dumps({"python": version, "files": sources}, indent=2).encode()
         if expected is not None and (not expected or self.fingerprints() != expected):
@@ -94,6 +95,20 @@ class Study:
     @property
     def shorten(self) -> bool:
         return bool(self.plan["hiding"].get("method") == "shorten")
+
+    @property
+    def sorting(self) -> bool:
+        return "sorting" in self.plan
+
+    @property
+    def sorters(self) -> tuple[str, ...]:
+        if not self.sorting:
+            return ("sorter",)
+        settings = self.plan["sorting"]
+        roles = [s["role"] for s in settings["sorters"]]
+        if settings["third"]:
+            roles.append(settings["third"])
+        return tuple(roles)
 
     @property
     def helpers(self) -> tuple[str, ...]:
@@ -148,10 +163,13 @@ class Study:
         shown = "".join(kept)
         return shown if shown.strip() else NO_OTHER_TEXT
 
+    def instruction_template(self, role: str) -> str:
+        return self.text(self.plan["instructions"]["sorter" if role in self.sorters else role])
+
     def instruction(self, role: str, message: str, hidden: str = "") -> str:
         paths = self.plan["instructions"]
         fields = {"rule": self.text(paths["rule"]), "message": message, "hidden_message": hidden}
-        return re.sub(r"{(rule|message|hidden_message)}", lambda m: fields[m[1]], self.text(paths[role]))
+        return re.sub(r"{(rule|message|hidden_message)}", lambda m: fields[m[1]], self.instruction_template(role))
 
 
 @dataclass
@@ -196,7 +214,7 @@ class Run:
 
     @property
     def ready_for_final(self) -> bool:
-        return self.failure == "TOO_MANY_LOST" or self.decision in ("found", "not_found")
+        return self.failure == "TOO_MANY_LOST" or self.decision in ("found", "fragile", "not_found")
 
 
 @dataclass
@@ -294,6 +312,7 @@ class Sorting:
     model_value_whole: str | None = None
     first_change: str | None = None
     final_change: str | None = None
+    confidence: int | None = None
 
 
 @dataclass
@@ -314,6 +333,8 @@ class Result:
     first_change: str | None = None
     final_change: str | None = None
     guess: str | None = None
+    votes: dict[str, Json | None] = field(default_factory=dict)
+    flags: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -343,6 +364,7 @@ class Counts:
     model_wrong_whole: int = 0
     guessed: int = 0
     guessed_right: int = 0
+    sorting: Json = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

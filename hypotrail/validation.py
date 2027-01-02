@@ -4,6 +4,7 @@ import json
 import math
 import re
 from decimal import Decimal
+from itertools import combinations
 from typing import TypeGuard
 
 from .cost import exchange, helper_cases
@@ -18,7 +19,7 @@ WORD_LISTS = ("never_hide_choices", "never_hide_words", "keep_whole_sentence_if_
 FIELDS = {
     "": ("name method question contradicted_by prediction already_seen stages texts choices "
          "choice_pattern answer_key models must_differ instructions known_cases hiding questions "
-         "if_a_helper_fails checks copies comparisons hand_labels looks priors explanations "
+         "if_a_helper_fails checks copies comparisons hand_labels sorting looks priors explanations "
          "sentences money publication earlier_study cases_of_the_sentence concepts preparation by_hand"),
     "cases_of_the_sentence": "scope text",
     "concepts": "word meaning source rival rejected none",
@@ -37,6 +38,11 @@ FIELDS = {
     "copies": "same_answer_id same_full_text_if_longer_than",
     "comparisons": "name x y question status planned runs",
     "hand_labels": "first second again again_only_if few_yes",
+    "sorting": "level random_per_group sorters third solid_from supposes",
+    "sorting.sorters": "role below tested_on",
+    "sorting.solid_from": "mistakes_in_100 reason",
+    "sorting.supposes": "groups similar other",
+    "sorting.supposes.groups.*": "mistakes_in_100 source",
     "looks": "number z accepted_rate simulation",
     "looks.simulation": "script result worst_rate",
     "priors": "open sceptical",
@@ -74,7 +80,7 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
-def _count(value: object, minimum: int = 0) -> bool:
+def _count(value: object, minimum: int = 0) -> TypeGuard[int]:
     return type(value) is int and value >= minimum
 
 
@@ -84,6 +90,53 @@ def _text(value: object) -> TypeGuard[str]:
 
 def _words(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(_text(word) for word in value)
+
+
+def _priors(plan: Json) -> bool:
+    priors = plan.get("priors")
+    return (isinstance(priors, dict) and {"open", "sceptical"} <= priors.keys()
+            and all(_number(p) and p > 0 for p in priors.values()))
+
+
+def sorting_fields(plan: Json) -> str:
+    if not _priors(plan):
+        return "priors"
+    for section, key in (("hand_labels", "reason"), ("sentences", "fragile")):
+        if not isinstance(plan.get(section), dict) or not _text(plan[section].get(key)):
+            return f"{section}.{key}"
+    sorting = plan.get("sorting")
+    if not isinstance(sorting, dict) or sorting.get("level") not in ("automatic", "flagged", "random", "all"):
+        return "sorting.level"
+    size = sorting.get("random_per_group")
+    if not _count(size) or (size > 0) != (sorting["level"] == "random"):
+        return "sorting.random_per_group"
+    sorters = sorting.get("sorters")
+    if not isinstance(sorters, list) or len(sorters) not in (1, 2):
+        return "sorting.sorters"
+    for sorter, role in zip(sorters, ("sorter", "sorter_2")):
+        if not isinstance(sorter, dict) or sorter.get("role") != role or not _text(sorter.get("tested_on")):
+            return "sorting.sorters"
+        below = sorter.get("below")
+        if "below" not in sorter or (below is not None and (not _number(below) or below > 100)):
+            return f"{role}.below"
+    if "third" not in sorting or sorting["third"] not in (None, "sorter_3"):
+        return "sorting.third"
+    solid = sorting.get("solid_from")
+    if not isinstance(solid, dict) or not _number(solid.get("mistakes_in_100")) or not _text(solid.get("reason")):
+        return "sorting.solid_from"
+    assumed = sorting.get("supposes")
+    if (not isinstance(assumed, dict) or not _text(assumed.get("similar"))
+            or not assumed.get("other") or not _words(assumed["other"])):
+        return "sorting.supposes"
+    if sorting["level"] in ("automatic", "flagged") or "groups" in assumed:
+        groups = assumed.get("groups")
+        if not isinstance(groups, dict) or set(groups) != set(plan["stages"][0]["groups"]):
+            return "sorting.supposes.groups"
+        for name, row in groups.items():
+            if (not isinstance(row, dict) or not _text(row.get("source"))
+                    or not _number(row.get("mistakes_in_100")) or row["mistakes_in_100"] > 100):
+                return f"sorting.supposes.groups.{name}"
+    return ""
 
 
 def _concepts(value: object) -> bool:
@@ -204,7 +257,7 @@ def _guided(study: Study) -> list[tuple[str, str]]:
         problems.append(("CONCEPT_MISSING", "Complete the concepts or explain why there are none."))
     if problem := _preparation(study):
         problems.append(problem)
-    if not _count(plan["hand_labels"].get("few_yes"), 1):
+    if not study.sorting and not _count(plan["hand_labels"].get("few_yes"), 1):
         problems.append(("LIMIT_INCOMPLETE", "Give a positive whole number for hand_labels.few_yes."))
     problems.extend(_hand_steps(study))
     return problems
@@ -229,9 +282,11 @@ def _missing(study: Study) -> str:
             return "groups or choices"
     if not _text(study.text(plan["texts"]["step2"])) or not _text(plan["answer_key"]["sorter"]):
         return "step two or sorter key"
+    if study.sorting and plan["answer_key"]["sorter"] == "confidence":
+        return "answer_key.sorter must differ from confidence"
     if not _count(plan["copies"]["same_full_text_if_longer_than"]):
         return "copies"
-    if not _count(plan["hand_labels"]["again"]):
+    if not study.sorting and not _count(plan["hand_labels"]["again"]):
         return "repeat sample"
     hiding = plan["hiding"]
     if hiding.get("copied_choice", "keep") not in ("keep", "remove"):
@@ -243,12 +298,12 @@ def _missing(study: Study) -> str:
             return "hiding"
         if not all(_words(hiding[k]) for k in WORD_LISTS):
             return "hiding rules"
-    roles = {"tested", *study.helpers}
+    roles = {"tested", *study.helpers, *study.sorters}
     if any(role not in roles for pair in plan.get("must_differ", []) for role in pair):
         return "roles in must_differ"
     if not all(_text(r["value"]) for q in plan["questions"] for r in q["results"]):
         return "result values"
-    if not _number(plan["looks"]["z"]):
+    if not _number(plan["looks"]["z"]) or (study.sorting and not _count(plan["looks"]["number"])):
         return "looks"
     earlier = plan["earlier_study"]
     if earlier is not None:
@@ -259,8 +314,7 @@ def _missing(study: Study) -> str:
             if (not isinstance(counts, list) or len(counts) != 2 or not _count(counts[0])
                     or not _count(counts[1], 1) or counts[0] > counts[1]):
                 return f"earlier_study.{group}"
-    priors = plan["priors"]
-    if not {"open", "sceptical"} <= priors.keys() or not all(_number(p) and p > 0 for p in priors.values()):
+    if not _priors(plan):
         return "priors"
     if not all(_text(plan["sentences"][k]) for k in ("found", "not_found", "too_many_lost", "date")):
         return "sentences"
@@ -305,6 +359,10 @@ def _known_limits(study: Study) -> bool:
     return True
 
 
+def _checks(study: Study) -> set[str]:
+    return CHECKS - {"disagreement"} if study.sorting else CHECKS.copy()
+
+
 def _unknown(study: Study) -> list[str]:
     fields = {section: set(names.split()) for section, names in FIELDS.items()}
     for key in ("stages.release", "texts.sentence", "hand_labels.first"):
@@ -312,9 +370,13 @@ def _unknown(study: Study) -> list[str]:
     fields["earlier_study"] = {"name", *study.groups}
     if not study.shorten:
         fields["hiding"].update(("mark", "never_hide_numbers", *WORD_LISTS))
-    fields["models"] = {"tested", *study.helpers}
+    if study.sorting:
+        fields["hand_labels"] = {"reason"}
+        fields["sentences"].add("fragile")
+        fields["sorting.supposes.groups"] = set(study.groups)
+    fields["models"] = {"tested", *study.helpers, *study.sorters}
     fields["instructions"] = {"rule", *study.helpers}
-    fields["if_a_helper_fails"] = set(study.helpers)
+    fields["if_a_helper_fails"] = {*study.helpers, *study.sorters}
     fields["if_a_helper_fails.*"] = {q["name"] for q in study.plan["questions"]}
     unknown: list[str] = []
 
@@ -327,13 +389,13 @@ def _unknown(study: Study) -> list[str]:
                 path = f"{section}.{key}" if section else key
                 if key not in fields.get(section, set()):
                     unknown.append(path)
-                elif section in ("models", "if_a_helper_fails"):
+                elif section in ("models", "if_a_helper_fails", "sorting.supposes.groups"):
                     visit(f"{section}.*", value)
                 elif path not in ("models.*.settings", "by_hand"):
                     visit(path, value)
 
     visit("", study.plan)
-    remaining = CHECKS.copy()
+    remaining = _checks(study)
     for check in study.plan["checks"]:
         name = check.get("name")
         if name and name not in remaining:
@@ -345,7 +407,7 @@ def _unknown(study: Study) -> list[str]:
 def _unsupported(study: Study) -> bool:
     plan = study.plan
     hand = plan["hand_labels"]
-    fixed = [
+    fixed = [] if study.sorting else [
         (hand["second"], "all the other readable messages"),
         (hand["again_only_if"], "the author sorted all the messages"),
     ]
@@ -364,7 +426,7 @@ def _unsupported(study: Study) -> bool:
     return (
         len(plan["stages"]) != 1
         or plan["money"]["strict"] is not True
-        or plan["looks"]["number"] != 2
+        or plan["looks"]["number"] != (1 if study.sorting else 2)
         or plan["copies"]["same_answer_id"] is not True
         or not _text(raw) or normalize(raw) not in ("with the full table", "never", "never.")
         or any(not _text(value) or normalize(value) != expected for value, expected in fixed)
@@ -391,7 +453,7 @@ def _texts_differ(study: Study) -> bool:
 
 def _complete_limits(study: Study) -> bool:
     checks = {row.get("name"): row for row in study.plan["checks"]}
-    if not CHECKS <= checks.keys():
+    if not _checks(study) <= checks.keys():
         return False
     for name, row in checks.items():
         if not all(row.get(field) for field in ("count_from", "out_of", "at_limit")):
@@ -400,6 +462,8 @@ def _complete_limits(study: Study) -> bool:
             return False
         if name != "known cases" and (not _number(row["limit"]) or row["limit"] > 1):
             return False
+    if study.sorting:
+        return True
     games = study.stage["layouts"] * study.stage["repeats"]
     # Exactly the allowed number of losses still permits hand sorting.
     readable = games - int(games * Decimal(str(checks["lost games"]["limit"])))
@@ -434,7 +498,7 @@ def _check_helpers(study: Study) -> list[tuple[str, str]]:
                 set(data) != {"message", "answer"} or data["answer"] not in ("with", "without")
             ):
                 return [("PLAN_INCOMPLETE", "Check guesser cases.")]
-            if case.role in ("sorter", "chain"):
+            if case.role in (*study.sorters, "chain"):
                 if not isinstance(data["answer"], str):
                     return [("PLAN_INCOMPLETE", "Check sorter cases.")]
                 answers.add(data["answer"])
@@ -468,8 +532,8 @@ def _check_results(study: Study, answers: set[str], helper_texts: set[str]) -> l
     if any(reason in text for reason in reasons for text in helper_texts):
         problems.append(("REASON_LEAK", "A reason appears in a helper prompt"))
     failures = plan.get("if_a_helper_fails") or {}
-    for role in study.helpers:
-        expected = FAILURE_ACTIONS[role]
+    for role in (*study.helpers, *study.sorters[1:]):
+        expected = FAILURE_ACTIONS["sorter" if role in study.sorters else role]
         for question in plan["questions"]:
             action = (failures.get(role) or {}).get(question["name"])
             if not _text(action):
@@ -489,6 +553,8 @@ def validate(study: Study) -> list[tuple[str, str]]:
         return [("NOT_BUILT", "Only one question and one comparison are supported.")]
     if plan["hiding"].get("method", "words") not in ("words", "shorten"):
         return [("PLAN_INCOMPLETE", "Use words or shorten for hiding.method.")]
+    if study.sorting and (missing := sorting_fields(plan)):
+        return [("PLAN_INCOMPLETE", f"Check {missing}.")]
     if unknown := _unknown(study):
         return [("NOT_BUILT", "Unsupported fields or checks include " + ", ".join(unknown))]
     if missing := _missing(study):
@@ -504,10 +570,11 @@ def validate(study: Study) -> list[tuple[str, str]]:
     if _unsupported(study):
         problems.append(("NOT_BUILT", "Unsupported study feature"))
     models = {k: v.get("model") for k, v in plan.get("models", {}).items() if isinstance(v, dict)}
-    if not {"tested", *study.helpers} <= models.keys():
+    if not {"tested", *study.helpers, *study.sorters} <= models.keys():
         problems.append(("ROLE_WITHOUT_MODEL", "Missing role in models"))
     required = ("shortener", "guesser") if study.shorten else ("namer",)
     pairs = [(role, "sorter") for role in required] + plan.get("must_differ", [])
+    pairs.extend(combinations(study.sorters, 2))
     for left, right in pairs:
         if models.get(left) and models[left] == models.get(right):
             problems.append(("SAME_MODEL", f"{left} and {right} must differ"))

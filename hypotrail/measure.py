@@ -71,6 +71,10 @@ def helper(calls: Calls, record: str) -> Ask:
                 return data.get("group") in ("with", "without")
             if role == "checker":
                 return all(data.get(k) in ("yes", "no") for k in ("trace", "meaning_changed"))
+            if study.sorting:
+                confidence = data.get("confidence")
+                if type(confidence) is not int or not 0 <= confidence <= 100:
+                    return False
             return data.get(study.plan["answer_key"]["sorter"]) in values
 
         planned = messages(study.instruction(role, message, hidden))
@@ -101,7 +105,7 @@ def known_correct(calls: Calls, case: Case) -> bool:
                 and all(folded(word) not in kept for word in example["hide"]))
     if case.role == "guesser":
         return bool(answer["group"] == example["answer"])
-    if case.role == "sorter":
+    if case.role in study.sorters:
         return bool(answer[study.plan["answer_key"]["sorter"]] == example["answer"])
     return all(answer[k] == example[k] for k in ("trace", "meaning_changed"))
 
@@ -110,7 +114,8 @@ def check_helpers(calls: Calls, run: Run) -> None:
     cases = helper_cases(calls.study, bool(run.helper_failures))
     for (role, swapped), group in groupby(cases, lambda c: (c.role, c.swapped)):
         field = "swapped_must_be_right" if swapped else "must_be_right"
-        if sum(known_correct(calls, case) for case in group) < calls.study.known[role][field]:
+        cases_for = "sorter" if role in calls.study.sorters else role
+        if sum(known_correct(calls, case) for case in group) < calls.study.known[cases_for][field]:
             if not run.helper_failures:
                 run.first_helper_test_failed = True
             raise Refusal("HELPER_FAILED", "A helper failed its known cases.")
@@ -119,11 +124,11 @@ def check_helpers(calls: Calls, run: Run) -> None:
 def readable_groups(study: Study, games: list[Record], results: dict[str, Result]) -> list[list[str]]:
     readable = []
     hand = study.plan["hand_labels"]
-    too_few = sum(r.status == "ok" for r in results.values()) < hand["again"]
+    too_few = sum(r.status == "ok" for r in results.values()) < hand.get("again", 0)
     for group in study.groups:
         members = [g.record_id for g in games if g.group == group]
         ok = [key for key in members if results[key].status == "ok"]
-        if (too_few or len(ok) < hand["first"][group]
+        if (too_few or len(ok) < hand.get("first", {}).get(group, 1)
                 or (len(members) - len(ok)) / len(members) > study.limit("lost games")):
             return []
         readable.append(ok)
@@ -141,6 +146,11 @@ def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
             ask = helper(calls, record)
             sorting: Sorting = study.functions.measure(study, message, ask)
             result.shown = sorting.shown
+            result.model_value = normalize(sorting.value) if sorting.failed and sorting.value else sorting.value
+            result.model_failed = sorting.failed
+            if study.sorting:
+                from .sorting import finish
+                finish(study, result, sorting, ask)
             if study.shorten:
                 result.model_value_whole = sorting.model_value_whole
                 result.first_change = sorting.first_change
@@ -151,8 +161,6 @@ def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
                 result.marks_hidden = study.plan["hiding"]["mark"] in sorting.shown
             result.blind = sorting.blind and not result.marks_hidden
             result.words_removed = sorting.shown != message
-            result.model_value = normalize(sorting.value) if sorting.failed and sorting.value else sorting.value
-            result.model_failed = sorting.failed
             calls.ledger.release(record)
 
 
@@ -185,6 +193,8 @@ def measure(study: Study, state: State, trail: Trail, name: str, give_up_reason:
         results, readable = measure_games(calls, state)
         for result in results.values():
             row = asdict(result)
+            if not study.sorting:
+                del row["votes"], row["flags"]
             if not study.shorten:
                 for field in ("model_value_whole", "first_change", "final_change", "guess"):
                     del row[field]
