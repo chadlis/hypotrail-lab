@@ -51,6 +51,9 @@ def sorting_counts(settings: Json) -> list[tuple[str, str]]:
         ("Changed choice", "flag_changed"),
     ]
     roles = [s["role"] for s in settings["sorters"]]
+    if settings.get("answer") == "two_of_three":
+        fields.extend([("Both answered", "both_answered"), ("Differ on wrong choice", "differences"),
+                       ("Three different answers", "three_differ")])
     if settings["third"]:
         roles.append(settings["third"])
     for role in roles:
@@ -86,6 +89,10 @@ def numeric_field(study: Study, path: str) -> bool:
             return study.shorten
         case ["sorting", "condition_in_100"]:
             return study.sorting
+        case ["sorting", "fewest" | "differences" | "both_answered" | "three_differ"]:
+            return study.two_of_three
+        case ["sorting", "against", "low" | "high" | "changed"]:
+            return study.two_of_three
         case ["sorting", "erase", "added" | "missed", "zero" | "interval" | "zero_in_100" | "interval_in_100"]:
             return study.sorting
         case ["groups", group, metric]:
@@ -98,4 +105,6 @@ def numeric_field(study: Study, path: str) -> bool:
             return any(metric == f.name for f in fields(Counts))
         case ["groups", group, "lost_reasons", "no_answer" | "empty_message" | "no_choice"]:
             return group in study.groups
+        case ["groups", group, "lost_reasons", "sorting"]:
+            return study.two_of_three and group in study.groups
     return False
