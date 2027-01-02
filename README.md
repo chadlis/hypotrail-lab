@@ -2,7 +2,7 @@
 
 **Does one sentence in a prompt change what a language model does? Hypotrail runs the whole test, from the plan to the report, and keeps a trail of every step.**
 
-> **Exploratory tool.** Hypotrail is a work in progress. It has only been tried on invented studies, and its rules can still change. Do not rely on it alone for a conclusion.
+> **Exploratory tool.** Hypotrail is a work in progress. Its rules can still change. Do not rely on it alone for a conclusion.
 
 ## Why
 
