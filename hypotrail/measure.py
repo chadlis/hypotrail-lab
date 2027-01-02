@@ -1,6 +1,7 @@
 """Audit the tested turns before exposing a single message to a helper."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from fractions import Fraction
 from itertools import groupby
 
 from .calls import Calls, messages, provider, verify_turn
@@ -57,9 +58,10 @@ def audit(calls: Calls, games: list[Record]) -> dict[str, Result]:
     return results
 
 
-def helper(calls: Calls, record: str) -> Ask:
+def helper(calls: Calls, record: str, main_points: list[str] | None = None) -> Ask:
     study = calls.study
     values = {item["value"] for item in study.results}
+    names = {p["name"] for p in study.rule_check.get("points", [])}
 
     def ask(role: str, turn: int, message: str, hidden: str) -> Json | None:
         def valid(data: Json) -> bool:
@@ -75,10 +77,17 @@ def helper(calls: Calls, record: str) -> Ask:
                 confidence = data.get("confidence")
                 if type(confidence) is not int or not 0 <= confidence <= 100:
                     return False
+            if study.rule_check or study.two_of_three:
+                points = data.get("points", None if names else [])
+                if not isinstance(points, list) or not all(isinstance(p, str) and p in names for p in points):
+                    return False
             return data.get(study.plan["answer_key"]["sorter"]) in values
 
         planned = messages(study.instruction(role, message, hidden))
-        return calls.ask(record, role, turn, planned, valid)
+        answer = calls.ask(record, role, turn, planned, valid)
+        if main_points is not None and role == "sorter" and answer is not None:
+            main_points[:] = answer.get("points", [])
+        return answer
 
     return ask
 
@@ -111,14 +120,60 @@ def known_correct(calls: Calls, case: Case) -> bool:
 
 
 def check_helpers(calls: Calls, run: Run) -> None:
-    cases = helper_cases(calls.study, bool(run.helper_failures))
-    for (role, swapped), group in groupby(cases, lambda c: (c.role, c.swapped)):
+    cases = helper_cases(calls.study, run.second_cases)
+    for (role, swapped, test), group in groupby(cases, lambda c: (c.role, c.swapped, c.point is not None)):
+        if test:
+            # A missed point weakens the trace but never fails the helper check.
+            for case in group:
+                helper(calls, f"{case.name}-{calls.run}")(role, 1, case.example["message"], "")
+            continue
         field = "swapped_must_be_right" if swapped else "must_be_right"
         cases_for = "sorter" if role in calls.study.sorters else role
         if sum(known_correct(calls, case) for case in group) < calls.study.known[cases_for][field]:
             if not run.helper_failures:
                 run.first_helper_test_failed = True
             raise Refusal("HELPER_FAILED", "A helper failed its known cases.")
+
+
+def trace(study: Study, state: State) -> Json:
+    """Replay the accepted answers to original cases and point tests, with no transport."""
+    check = study.rule_check
+    points = check.get("points", [])
+    if not points:
+        return {}
+    calls = Calls(study, state, None)
+    second = state.runs[-1].second_cases
+    roles = study.sorters
+    hits: dict[str, dict[str, set[int]]] = {p["name"]: {role: set() for role in roles} for p in points}
+    errors: dict[str, dict[str, set[int]]] = {p["name"]: {role: set() for role in roles} for p in points}
+    for case in helper_cases(study, second):
+        if case.role not in roles or case.swapped:
+            continue
+        record = f"{case.name}-{calls.run}"
+        if calls.key(record, case.role, 1) not in calls.last:
+            return {}  # Too many games were lost before sorting.
+        answer = helper(calls, record)(case.role, 1, case.example["message"], "")
+        for name in (answer or {}).get("points", []):
+            if case.point == name:
+                hits[name][case.role].add(case.index)
+            elif case.point is None and name not in case.example.get("points", []):
+                errors[name][case.role].add(case.index)
+
+    cases = study.known["sorter"]["second" if second else "first"]
+    stats: Json = {}
+    for point in points:
+        name, tests = point["name"], len(point["tests"])
+        known = sum(name not in case.get("points", []) for case in cases)
+        if "sorter_2" in roles:
+            for table in (hits[name], errors[name]):
+                table["either"] = table["sorter"] | table["sorter_2"]
+        stats[name] = {}
+        for role, indices in hits[name].items():
+            named, mistakes = len(indices), len(errors[name][role])
+            reliable = ((not tests or named / tests >= check["named_at_least"])
+                        and (not known or mistakes / known <= check["named_by_mistake_at_most"]))
+            stats[name][role] = dict(tests=tests, named=named, known=known, mistakes=mistakes, reliable=reliable)
+    return stats
 
 
 def readable_groups(study: Study, games: list[Record], results: dict[str, Result]) -> list[list[str]]:
@@ -143,14 +198,20 @@ def sort_messages(calls: Calls, results: dict[str, Result]) -> None:
             message = study.for_sorting(raw, result.chosen)
             result.copied_choice = message != raw
             calls.ledger.reserve(calls.budget(record, helpers(study, message)))
-            ask = helper(calls, record)
+            # With word hiding the study's measure function returns only the value and confidence.
+            main_points: list[str] | None = [] if study.rule_check and not study.shorten else None
+            ask = helper(calls, record, main_points)
             sorting: Sorting = study.functions.measure(study, message, ask)
+            if main_points is not None:
+                sorting = replace(sorting, points=tuple(main_points))
             result.shown = sorting.shown
             result.model_value = normalize(sorting.value) if sorting.failed and sorting.value else sorting.value
             result.model_failed = sorting.failed
             if study.sorting:
                 from .sorting import finish
                 finish(study, result, sorting, ask)
+            elif study.rule_check:
+                result.votes["sorter"] = None if sorting.failed else dict(value=sorting.value, points=sorting.points)
             if study.shorten:
                 result.model_value_whole = sorting.model_value_whole
                 result.first_change = sorting.first_change
@@ -172,10 +233,29 @@ def measure_games(calls: Calls, state: State) -> tuple[dict[str, Result], list[l
     if readable:
         if not run.helpers_available:
             raise Refusal("HELPER_FAILED", "Helper checks did not pass.")
-        calls.ledger.reserve(calls.known_budget(bool(run.helper_failures)))
+        calls.ledger.reserve(calls.known_budget(run.second_cases))
         check_helpers(calls, run)
         sort_messages(calls, results)
     return results, readable
+
+
+def check_votes(study: Study, state: State, results: dict[str, Result]) -> None:
+    from .sorting import difference
+    settings = study.plan["sorting"]
+    # Every failed vote is flagged. All three hand levels require a label for it.
+    if settings["level"] == "automatic" and not readable_groups(study, state.records(), results):
+        raise Refusal("TOO_MANY_LOST", "Too few readable games for this plan.")
+    choices = study.wrong_choices
+    both = differ = 0
+    for r in results.values():
+        decision = difference(choices, r.chosen, r.votes)
+        if decision is not None:
+            both += 1
+            differ += decision
+    if both and Fraction(differ, both) > Fraction(str(settings["disagreement"]["limit"])):
+        run = state.runs[-1]
+        code = "TOO_MUCH_DISAGREEMENT" if run.alarm_revision else "SORTERS_DISAGREE"
+        raise Refusal(code, "The sorters exceeded the disagreement limit.")
 
 
 def measure(study: Study, state: State, trail: Trail, name: str, give_up_reason: str = "") -> tuple[str, str, Json]:
@@ -183,6 +263,9 @@ def measure(study: Study, state: State, trail: Trail, name: str, give_up_reason:
         raise Refusal("RUN_NOT_FINISHED", "Finish the run first.")
     run = state.runs[-1]
     trail.preflight("measure", reason=give_up_reason)
+    if run.failure == "TOO_MUCH_DISAGREEMENT" or (
+            run.failure == "SORTERS_DISAGREE" and run.revision == run.alarm_revision):
+        raise Refusal(run.failure, "The sorters exceeded the disagreement limit.")
     if run.measured and trail.interrupted == "measure":
         # The results and sample were saved before the interrupted trail commit.
         trail.record("measure")
@@ -192,9 +275,13 @@ def measure(study: Study, state: State, trail: Trail, name: str, give_up_reason:
     try:
         results, readable = measure_games(calls, state)
         for result in results.values():
+            if study.two_of_three and result.model_failed:
+                result.status, result.lost_reason = "lost", "sorting"
             row = asdict(result)
             if not study.sorting:
-                del row["votes"], row["flags"]
+                del row["flags"]
+                if not study.rule_check:
+                    del row["votes"]
             if not study.shorten:
                 for field in ("model_value_whole", "first_change", "final_change", "guess"):
                     del row[field]
@@ -204,9 +291,13 @@ def measure(study: Study, state: State, trail: Trail, name: str, give_up_reason:
         if any(sum(results[r].model_failed for r in group) / len(group) > study.limit("sorter fails")
                for group in readable):
             raise Refusal("HELPER_FAILED", "The sorter failure limit was exceeded.")
+        if study.two_of_three:
+            check_votes(study, state, results)
     except Refusal as error:
         if error.code not in ("PENDING", "MONEY", "PROVIDER_STOPPED"):
             run.failure = error.code
+            if error.code == "SORTERS_DISAGREE":
+                run.alarm_revision = calls.revision
             if error.code == "HELPER_FAILED" and calls.revision not in run.helper_failures:
                 run.helper_failures.append(calls.revision)
             calls.ledger.release()

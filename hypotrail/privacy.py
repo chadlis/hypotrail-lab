@@ -13,7 +13,7 @@ from pathlib import Path
 from .study import Json, Refusal, Study
 
 _FILE_FIELDS = {
-    "texts.step1", "texts.step2", "texts.layouts", "known_cases",
+    "texts.step1", "texts.step2", "texts.layouts", "known_cases", "rule_check",
     "instructions.rule", "instructions.namer", "instructions.checker", "instructions.sorter",
     "instructions.shortener", "instructions.guesser",
     "looks.simulation.script", "looks.simulation.result",

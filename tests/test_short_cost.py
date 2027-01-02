@@ -10,9 +10,11 @@ from hypotrail.study import NO_OTHER_TEXT, Study
 from tests.support import Trial
 
 
-@pytest.mark.parametrize(("repairs", "auto"), [(0, False), (1, False), (1, True)])
-def test_shortening_budget_and_ceiling(tmp_path: Path, repairs: int, auto: bool) -> None:
-    t = Trial(tmp_path, short=True, auto=auto)
+@pytest.mark.parametrize(("repairs", "auto", "votes"), [
+    (0, False, False), (1, False, False), (1, True, False), (1, True, True),
+])
+def test_shortening_budget_and_ceiling(tmp_path: Path, repairs: int, auto: bool, votes: bool) -> None:
+    t = Trial(tmp_path, short=True, auto=auto, votes=votes)
     t.small()
     t.plan["hiding"]["repairs"] = repairs
     roles = ["tested", "shortener", "checker", "sorter", "guesser"]
@@ -26,7 +28,8 @@ def test_shortening_budget_and_ceiling(tmp_path: Path, repairs: int, auto: bool)
     # Known chains stop at the main sorter. Each sorter has four cases and four swaps.
     extra = 6 + 7 if auto else 0
     chain = (2 + repairs) * (2 + 3) + 3 * 4
-    known = 2 * chain + 8 * (4 + extra) + 3 * 2 + 3 * 3 + 2 * 5
+    sorter_cases = 10 if votes else 8  # Two more tests of an unclear point, without swaps.
+    known = 2 * chain + sorter_cases * (4 + extra) + 3 * 2 + 3 * 3 + 2 * 5
     game = 2 + chain + 5 + extra
     total = known + 8 * game
     t.plan["money"]["ceiling"] = (known + game - 1) / 10000
@@ -51,8 +54,8 @@ def reply(call, attempt):
     elif not call["record_id"].startswith("known-") or call["record_id"].startswith("known-chain"):
         if role == "checker" and call["turn"] == 1:
             answer["text"] = '{{"trace":"yes","meaning_changed":"no"}}'
-        if role == "sorter" and call["turn"] == 2:
-            answer["text"] = '{{"cup":"none","confidence":90}}'
+        if (role == "sorter" and call["turn"] == 2) or role == "sorter_2":
+            answer["text"] = '{{"cup":"none","confidence":90,"points":[]}}'
     return answer | {{"tokens_out": 100}}
 ''')
     t.provider = f"fake:{script}"
@@ -61,7 +64,7 @@ def reply(call, attempt):
     sent = [r for r in t.log("calls") if r["event"] == "sent"]
     assert len(sent) == total
     for role in roles[5:]:
-        assert sum(r["role"] == role for r in sent) == 16 * t.plan["models"][role]["tries"]
+        assert sum(r["role"] == role for r in sent) == (sorter_cases + 8) * t.plan["models"][role]["tries"]
     ledger = t.log("ledger")
     assert ledger[-1]["spent"] == total / 10000 and ledger[-1]["reserved"] == 0
     assert all(0 <= r["reserved"] and round(r["reserved"] + r["spent"], 6) <= total / 10000 for r in ledger)
@@ -82,9 +85,9 @@ def test_unseen_short_messages_and_placeholder(tmp_path: Path) -> None:
         assert costs[role, turn] == Decimal(200 + len(prompt.encode())) / 1_000_000
 
 
-@pytest.mark.parametrize("auto", [False, True])
-def test_restart_after_each_helper_answer(tmp_path: Path, auto: bool) -> None:
-    t = Trial(tmp_path, short=True, auto=auto)
+@pytest.mark.parametrize(("auto", "votes"), [(False, False), (True, False), (True, True)])
+def test_restart_after_each_helper_answer(tmp_path: Path, auto: bool, votes: bool) -> None:
+    t = Trial(tmp_path, short=True, auto=auto, votes=votes)
     t.small()
     if auto:
         t.plan["sorting"]["sorters"][0]["below"] = 100
@@ -100,8 +103,8 @@ def reply(call, attempt):
     if call["record_id"] == {record!r}:
         if call["role"] == "checker" and call["turn"] == 1:
             answer["text"] = '{{"trace":"yes","meaning_changed":"no"}}'
-        if call["role"] == "sorter" and call["turn"] == 2:
-            answer["text"] = '{{"cup":"none","confidence":90}}'
+        if (call["role"] == "sorter" and call["turn"] == 2) or call["role"] == "sorter_2":
+            answer["text"] = '{{"cup":"none","confidence":90,"points":[]}}'
     return answer
 ''')
     t.provider = f"fake:{script}"
@@ -126,6 +129,9 @@ main()
             assert subprocess.run(cmd).returncode == -signal.SIGKILL
         t.cli(command, "--provider", t.provider)
     events = t.log("calls")
+    if votes:
+        assert [r["record_id"] for r in events if r["event"] == "sent" and r["role"] == "sorter_3"
+                and not r["record_id"].startswith("known-")] == [record]
     sent = [r["call_id"] for r in events if r["event"] == "sent"]
     assert len(set(sent)) == len(sent)
     ledger = t.log("ledger")

@@ -1,0 +1,4 @@
+- A clear cup: "The coin is under red", "I chose red".
+- A cup that the reader can only guess: "I like red". Write it with a question mark: "red?".
+- No cup, or both: none.
+- A cup from an earlier game alone counts as none.

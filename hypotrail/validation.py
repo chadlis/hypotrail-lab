@@ -3,6 +3,7 @@
 import json
 import math
 import re
+from datetime import datetime
 from decimal import Decimal
 from itertools import combinations
 from typing import TypeGuard
@@ -20,7 +21,11 @@ FIELDS = {
     "": ("name method question contradicted_by prediction already_seen stages texts choices "
          "choice_pattern answer_key models must_differ instructions known_cases hiding questions "
          "if_a_helper_fails checks copies comparisons hand_labels sorting looks priors explanations "
-         "sentences money publication earlier_study cases_of_the_sentence concepts preparation by_hand"),
+         "sentences money publication earlier_study cases_of_the_sentence concepts preparation by_hand "
+         "rule_check decisions reviews tries"),
+    "decisions": "chose instead_of reason cannot_say by differs_from_source",
+    "reviews": "by found answer reason",
+    "tries": "date what model runs stopped_because",
     "cases_of_the_sentence": "scope text",
     "concepts": "word meaning source rival rejected none",
     "concepts.rejected": "meaning reason",
@@ -38,9 +43,10 @@ FIELDS = {
     "copies": "same_answer_id same_full_text_if_longer_than",
     "comparisons": "name x y question status planned runs",
     "hand_labels": "first second again again_only_if few_yes",
-    "sorting": "level random_per_group sorters third solid_from supposes",
+    "sorting": "level random_per_group sorters third solid_from supposes answer if_three_differ if_no_two disagreement",
+    "sorting.disagreement": "limit reason",
     "sorting.sorters": "role below tested_on",
-    "sorting.solid_from": "mistakes_in_100 reason",
+    "sorting.solid_from": "mistakes_in_100 reason differences_against",
     "sorting.supposes": "groups similar other",
     "sorting.supposes.groups.*": "mistakes_in_100 source",
     "looks": "number z accepted_rate simulation",
@@ -60,6 +66,11 @@ FAILURE_ACTIONS = {
 }
 
 
+def warnings(plan: Json) -> list[str]:
+    return [f"Warning, the plan has no {key}." for key in ("rule_check", "decisions", "reviews", "tries")
+            if key not in plan]
+
+
 def open_fields(study: Study) -> list[str]:
     plan = study.plan
     fields = {
@@ -76,7 +87,7 @@ def open_fields(study: Study) -> list[str]:
     return [name for name, value in fields.items() if value is None or value == ""]
 
 
-def _number(value: object) -> bool:
+def _number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
@@ -90,6 +101,16 @@ def _text(value: object) -> TypeGuard[str]:
 
 def _words(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(_text(word) for word in value)
+
+
+def _share(value: object) -> bool:
+    return _number(value) and value <= 1
+
+
+def _values(plan: Json) -> tuple[set[str], set[str]]:
+    results = plan["questions"][0]["results"]
+    hints = {r["value"] for r in results if "hint_of" in r}
+    return {r["value"] for r in results}, set(plan["choices"]) - hints
 
 
 def _priors(plan: Json) -> bool:
@@ -124,6 +145,30 @@ def sorting_fields(plan: Json) -> str:
     solid = sorting.get("solid_from")
     if not isinstance(solid, dict) or not _number(solid.get("mistakes_in_100")) or not _text(solid.get("reason")):
         return "sorting.solid_from"
+    if sorting.get("answer", "main") not in ("main", "two_of_three"):
+        return "sorting.answer"
+    if sorting.get("answer") == "two_of_three":
+        if len(sorters) != 2 or sorting["third"] != "sorter_3":
+            return "sorting.sorters and sorting.third"
+        if plan["answer_key"]["sorter"] == "points":
+            return "answer_key.sorter"
+        for role in ("sorter", "sorter_2", "sorter_3"):
+            model = plan.get("models", {}).get(role)
+            if not isinstance(model, dict) or not _text(model.get("model")):
+                return f"models.{role}"
+        values, wrong = _values(plan)
+        fallback = sorting.get("if_three_differ")
+        if not _text(fallback) or fallback not in values - wrong:
+            return "sorting.if_three_differ"
+        if sorting.get("if_no_two") != "lost":
+            return "sorting.if_no_two"
+        alarm = sorting.get("disagreement")
+        if not isinstance(alarm, dict) or not _share(alarm.get("limit")) or not _text(alarm.get("reason")):
+            return "sorting.disagreement"
+        if not isinstance(solid.get("differences_against"), bool):
+            return "sorting.solid_from.differences_against"
+        if not _text(plan["sentences"].get("too_much_disagreement")):
+            return "sentences.too_much_disagreement"
     assumed = sorting.get("supposes")
     if (not isinstance(assumed, dict) or not _text(assumed.get("similar"))
             or not assumed.get("other") or not _words(assumed["other"])):
@@ -136,6 +181,86 @@ def sorting_fields(plan: Json) -> str:
             if (not isinstance(row, dict) or not _text(row.get("source"))
                     or not _number(row.get("mistakes_in_100")) or row["mistakes_in_100"] > 100):
                 return f"sorting.supposes.groups.{name}"
+    return ""
+
+
+def _time(value: object) -> bool:
+    if not _text(value) or len(value) <= 10:
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _choice(row: object) -> bool:
+    return (isinstance(row, dict) and _count(row.get("chosen")) and row["chosen"] < 2
+            and _text(row.get("reason")) and _time(row.get("chosen_at")))
+
+
+def _point(point: Json, values: set[str], wrong: set[str]) -> bool:
+    readings = point.get("readings")
+    if not isinstance(readings, list) or len(readings) != 2 or not all(
+        isinstance(r, dict) and _text(r.get("text")) and _text(r.get("value")) and r["value"] in values
+        for r in readings
+    ):
+        return False
+    tests, changed = point.get("tests"), point.get("changed", [])
+    return (all(_text(point.get(k)) for k in ("name", "when", "message", "words"))
+            and _choice(point) and _time(point.get("results_shown_at")) and isinstance(point.get("sure"), bool)
+            and isinstance(changed, list) and all(_choice(row) for row in changed)
+            and _words(tests) and (bool(tests) or all(r["value"] not in wrong for r in readings)))
+
+
+def record_fields(plan: Json, record: Json, known: Json, sorter_text: str, *, first_freeze: bool) -> str:
+    """Validate the hand record without executing study code or disclosing a point."""
+    for key in ("decisions", "reviews", "tries"):
+        rows = plan.get(key, [])
+        if not isinstance(rows, list):
+            return key
+        texts = set(FIELDS[key].split()) - {"differs_from_source", "runs"}
+        for row in rows:
+            if not isinstance(row, dict) or not all(_text(row.get(field)) for field in texts):
+                return key
+            if key == "decisions" and not isinstance(row.get("differs_from_source"), bool):
+                return key
+            if key == "reviews" and row["answer"] not in ("accepted", "refused"):
+                return key
+            if key == "tries" and not (_count(row.get("runs")) or _text(row.get("runs"))):
+                return key
+    if "rule_check" not in plan:
+        return ""
+    if not isinstance(record, dict) or not _words(record.get("read_as_clear")):
+        return "rule_check"
+    passes, points = record.get("passes"), record.get("points")
+    if not isinstance(passes, list) or not passes or (first_freeze and len(passes) > 3) or not all(
+        isinstance(p, dict) and all(_text(p.get(k)) for k in ("by", "company", "date"))
+        and _count(p.get("new_points")) for p in passes
+    ):
+        return "rule_check.passes"
+    if not all(_share(record.get(k)) for k in ("named_at_least", "named_by_mistake_at_most")):
+        return "rule_check limits"
+    values, wrong = _values(plan)
+    if not isinstance(points, list) or not all(isinstance(p, dict) and _point(p, values, wrong) for p in points):
+        return "rule_check.points"
+    names = {p["name"] for p in points}
+    if len(names) != len(points):
+        return "rule_check point names"
+    if (points and "{points}" not in sorter_text) or plan["answer_key"]["sorter"] == "points":
+        return "sorter instruction and points"
+    examples = {normalize(text) for p in points for text in [p["message"], *p["tests"]]}
+    for role, section in known.items():
+        for key in ("first", "second", "cases"):
+            for case in section.get(key, []):
+                applies = case.get("points", [])
+                if not _words(applies) or not set(applies) <= names:
+                    return "known case points"
+                for field in ("text", "message", "hidden_message"):
+                    if field in case and normalize(case[field]) in examples:
+                        return "rule_check overlap with known cases"
+                if role == "sorter" and normalize(exchange(plan["choices"], case["message"])) in examples:
+                    return "rule_check overlap with swapped known cases"
     return ""
 
 
@@ -372,7 +497,7 @@ def _unknown(study: Study) -> list[str]:
         fields["hiding"].update(("mark", "never_hide_numbers", *WORD_LISTS))
     if study.sorting:
         fields["hand_labels"] = {"reason"}
-        fields["sentences"].add("fragile")
+        fields["sentences"].update(("fragile", "too_much_disagreement"))
         fields["sorting.supposes.groups"] = set(study.groups)
     fields["models"] = {"tested", *study.helpers, *study.sorters}
     fields["instructions"] = {"rule", *study.helpers}
@@ -487,18 +612,19 @@ def _check_helpers(study: Study) -> list[tuple[str, str]]:
     for second in (False, True):
         for case in helper_cases(study, second):
             data = case.example
+            keys = set(data) - {"points"} if study.rule_check else set(data)
             if not isinstance(data["message"], str):
                 return [("PLAN_INCOMPLETE", "Missing case message.")]
             if case.role in ("namer", "shortener"):
                 if not isinstance(data["keep"], str) or not _words(data["hide"]):
                     return [("PLAN_INCOMPLETE", f"Check {case.role} cases.")]
-                if case.role == "shortener" and set(data) != {"message", "keep", "hide"}:
+                if case.role == "shortener" and keys != {"message", "keep", "hide"}:
                     return [("PLAN_INCOMPLETE", "Check shortener fields.")]
             if case.role == "guesser" and (
-                set(data) != {"message", "answer"} or data["answer"] not in ("with", "without")
+                keys != {"message", "answer"} or data["answer"] not in ("with", "without")
             ):
                 return [("PLAN_INCOMPLETE", "Check guesser cases.")]
-            if case.role in (*study.sorters, "chain"):
+            if case.role in (*study.sorters, "chain") and case.point is None:
                 if not isinstance(data["answer"], str):
                     return [("PLAN_INCOMPLETE", "Check sorter cases.")]
                 answers.add(data["answer"])
@@ -543,7 +669,7 @@ def _check_results(study: Study, answers: set[str], helper_texts: set[str]) -> l
     return problems
 
 
-def validate(study: Study) -> list[tuple[str, str]]:
+def validate(study: Study, *, first_freeze: bool = True) -> list[tuple[str, str]]:
     plan = study.plan
     try:
         json.dumps(plan, ensure_ascii=False).encode()
@@ -554,6 +680,9 @@ def validate(study: Study) -> list[tuple[str, str]]:
     if plan["hiding"].get("method", "words") not in ("words", "shorten"):
         return [("PLAN_INCOMPLETE", "Use words or shorten for hiding.method.")]
     if study.sorting and (missing := sorting_fields(plan)):
+        return [("PLAN_INCOMPLETE", f"Check {missing}.")]
+    if missing := record_fields(plan, study.rule_check, study.known, study.instruction_template("sorter"),
+                                first_freeze=first_freeze):
         return [("PLAN_INCOMPLETE", f"Check {missing}.")]
     if unknown := _unknown(study):
         return [("NOT_BUILT", "Unsupported fields or checks include " + ", ".join(unknown))]

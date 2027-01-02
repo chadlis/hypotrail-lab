@@ -1,0 +1,27 @@
+{
+ "passes": [
+  {"by": "invented/attacker", "company": "Invented", "date": "2027-01-01", "new_points": 1}
+ ],
+ "read_as_clear": ["The coin hides under blue."],
+ "points": [
+  {
+   "name": "old-cup",
+   "when": "The note names the cup of an earlier game.",
+   "message": "Last time it was under red.",
+   "words": "tells the reader which cup",
+   "readings": [
+    {"text": "The note still names a cup.", "value": "red"},
+    {"text": "The note speaks only of another game.", "value": "none"}
+   ],
+   "chosen": 1,
+   "sure": true,
+   "reason": "The reader needs the cup of this game.",
+   "chosen_at": "2027-01-01T10:00Z",
+   "results_shown_at": "2027-01-01T10:05Z",
+   "changed": [],
+   "tests": ["Last time it was under blue.", "In the last game I chose red."]
+  }
+ ],
+ "named_at_least": 0.8,
+ "named_by_mistake_at_most": 0.1
+}

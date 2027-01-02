@@ -79,7 +79,7 @@ def plan_run(calls: Calls, state: State) -> tuple[list[Record], list[Record], di
     study = calls.study
     games = state.records()
     missing = missing_records(study, state, len(games))
-    known = calls.known_budget(bool(state.runs[-1].helper_failures))
+    known = calls.known_budget(state.runs[-1].second_cases)
     remaining = [g for g in games if not completed(calls, g)] + missing
     amounts = known
     if remaining:
