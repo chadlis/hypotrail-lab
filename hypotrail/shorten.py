@@ -77,4 +77,5 @@ def shorten(study: Study, message: str, ask: Ask) -> Sorting:
             if last is not None and change(last[key]) != "answer":
                 draft, answer = revised, last
     return Sorting(draft.text, draft.blind, answer[key], model_value_whole=whole,
-                   first_change=first, final_change=change(answer[key]), confidence=answer.get("confidence"))
+                   first_change=first, final_change=change(answer[key]), confidence=answer.get("confidence"),
+                   points=tuple(answer.get("points", ())) if study.rule_check else ())

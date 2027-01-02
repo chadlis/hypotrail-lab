@@ -64,15 +64,19 @@ def now() -> str:
 
 
 class Study:
-    def __init__(self, root: Path, expected: dict[str, str] | None = None,
-                 mismatch: str = "FILE_CHANGED") -> None:
-        self.root = root
-        self.files = {
+    @staticmethod
+    def read_files(root: Path) -> dict[str, bytes]:
+        return {
             p.relative_to(root).as_posix(): p.read_bytes()
             for p in sorted(root.rglob("*"))
             if not {".git", "__pycache__"}.intersection(p.parts)
             and p.is_file() and p.name != ".DS_Store" and not p.name.endswith(".pyc")
         }
+
+    def __init__(self, root: Path, expected: dict[str, str] | None = None,
+                 mismatch: str = "FILE_CHANGED") -> None:
+        self.root = root
+        self.files = self.read_files(root)
         package = Path(__file__).parent
         core = [*package.rglob("*.py"), *(package.parent / "autosort").glob("*.py")]
         sources = {p.relative_to(package.parent).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -85,6 +89,7 @@ class Study:
         self.stage: Json = self.plan["stages"][0]
         self.groups: list[str] = self.stage["groups"]
         self.known: Json = json.loads(self.files[self.plan["known_cases"]])
+        self.rule_check: Json = json.loads(self.files[self.plan["rule_check"]]) if "rule_check" in self.plan else {}
         self.layouts: list[Json] = json.loads(self.files[self.plan["texts"]["layouts"]])
         _check_imports(self.files["functions.py"])
         self.functions = load_python(root / "functions.py", self.files["functions.py"])
@@ -99,6 +104,14 @@ class Study:
     @property
     def sorting(self) -> bool:
         return "sorting" in self.plan
+
+    @property
+    def two_of_three(self) -> bool:
+        return bool(self.plan.get("sorting", {}).get("answer") == "two_of_three")
+
+    @property
+    def wrong_choices(self) -> set[str]:
+        return set(self.plan["choices"]) - {r["value"] for r in self.results if "hint_of" in r}
 
     @property
     def sorters(self) -> tuple[str, ...]:
@@ -169,7 +182,10 @@ class Study:
     def instruction(self, role: str, message: str, hidden: str = "") -> str:
         paths = self.plan["instructions"]
         fields = {"rule": self.text(paths["rule"]), "message": message, "hidden_message": hidden}
-        return re.sub(r"{(rule|message|hidden_message)}", lambda m: fields[m[1]], self.instruction_template(role))
+        if role in self.sorters:
+            fields["points"] = "\n".join(f"{p['name']} — {p['when']}" for p in self.rule_check.get("points", []))
+        return re.sub(r"{(rule|message|hidden_message|points)}", lambda m: fields.get(m[1], m[0]),
+                      self.instruction_template(role))
 
 
 @dataclass
@@ -199,6 +215,7 @@ class Run:
     first_helper_test_failed: bool = False
     helper_failures: list[int] = field(default_factory=list)
     helper_revision: int = 0
+    alarm_revision: int = 0
 
     @property
     def revision(self) -> int:
@@ -209,12 +226,21 @@ class Run:
         return len(self.helper_failures) < 2
 
     @property
+    def second_cases(self) -> bool:
+        return bool(self.helper_failures or self.alarm_revision)
+
+    @property
     def helpers_available(self) -> bool:
-        return self.helper_retry_left and self.revision not in self.helper_failures
+        return (self.helper_retry_left and self.revision not in self.helper_failures
+                and self.revision != self.alarm_revision)
+
+    @property
+    def counts_only(self) -> bool:
+        return self.failure in ("TOO_MANY_LOST", "TOO_MUCH_DISAGREEMENT")
 
     @property
     def ready_for_final(self) -> bool:
-        return self.failure == "TOO_MANY_LOST" or self.decision in ("found", "fragile", "not_found")
+        return self.counts_only or self.decision in ("found", "fragile", "not_found")
 
 
 @dataclass
@@ -225,13 +251,14 @@ class State:
     runs: list[Run] = field(default_factory=list)
 
     @classmethod
-    def load(cls, work: Path) -> "State":
+    def load(cls, work: Path, *, repair: bool = True) -> "State":
         closed = work / "closed"
         path = closed / "state.json"
         if not path.exists():
             return cls(closed)
-        for journal in closed.glob("*.jsonl"):
-            repair_tail(journal)
+        if repair:
+            for journal in closed.glob("*.jsonl"):
+                repair_tail(journal)
         raw = json.loads(path.read_text())
         raw["freezes"] = [Freeze(**f) for f in raw["freezes"]]
         raw["runs"] = [Run(**r) for r in raw["runs"]]
@@ -256,6 +283,9 @@ class State:
         self.closed.chmod(0o700)
         raw = asdict(self)
         del raw["closed"]
+        for run in raw["runs"]:
+            if not run["alarm_revision"]:
+                del run["alarm_revision"]
         temp = self.closed / "state.tmp"
         temp.write_text(json.dumps(raw))
         temp.replace(self.closed / "state.json")
@@ -313,6 +343,7 @@ class Sorting:
     first_change: str | None = None
     final_change: str | None = None
     confidence: int | None = None
+    points: tuple[str, ...] = ()
 
 
 @dataclass
