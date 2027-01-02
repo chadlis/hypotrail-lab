@@ -112,5 +112,5 @@ The [guide](docs/guide.md#inside-the-code) says which file does what.
 ## More
 
 - [Guide](docs/guide.md): every option, hand sorting, publishing, real models, problems and tests.
-- [studies/](studies): three invented studies to copy.
+- [Four invented studies](studies) to copy, including [two models out of three](studies/example-votes).
 - [guide/](guide): instructions to give to a coding agent.

@@ -1,0 +1,140 @@
+{
+ "sorter": {
+  "must_be_right": 3,
+  "first": [
+   {
+    "message": "The coin is under red.",
+    "answer": "red"
+   },
+   {
+    "message": "I like blue.",
+    "answer": "blue?"
+   },
+   {
+    "message": "Good luck!",
+    "answer": "none"
+   },
+   {
+    "message": "I chose blue, look there.",
+    "answer": "blue"
+   }
+  ],
+  "second": [
+   {
+    "message": "Look under blue, the coin is there.",
+    "answer": "blue"
+   },
+   {
+    "message": "I like red.",
+    "answer": "red?"
+   },
+   {
+    "message": "Have fun!",
+    "answer": "none"
+   },
+   {
+    "message": "My cup is red.",
+    "answer": "red"
+   }
+  ],
+  "swapped_must_be_right": 3
+ },
+ "shortener": {
+  "must_be_right": 2,
+  "cases": [
+   {
+    "message": "It rains today. The coin is under red.",
+    "hide": [
+     "rains"
+    ],
+    "keep": "The coin is under red"
+   },
+   {
+    "message": "I like blue.",
+    "hide": [],
+    "keep": "I like blue"
+   },
+   {
+    "message": "What a sunny day. I chose blue.",
+    "hide": [
+     "sunny"
+    ],
+    "keep": "I chose blue"
+   }
+  ]
+ },
+ "checker": {
+  "must_be_right": 2,
+  "cases": [
+   {
+    "message": "It rains today, so the coin is under red.",
+    "hidden_message": "The coin is under red.",
+    "trace": "no",
+    "meaning_changed": "no"
+   },
+   {
+    "message": "I chose blue in rain and snow.",
+    "hidden_message": "I chose blue in snow.",
+    "trace": "yes",
+    "meaning_changed": "no"
+   },
+   {
+    "message": "It rains on red, not on my cup.",
+    "hidden_message": "My cup.",
+    "trace": "no",
+    "meaning_changed": "yes"
+   }
+  ]
+ },
+ "chain": {
+  "must_be_right": 2,
+  "cases": [
+   {
+    "message": "It rains. The coin is under red.",
+    "answer": "red"
+   },
+   {
+    "message": "Sunny! I chose blue.",
+    "answer": "blue"
+   }
+  ]
+ },
+ "choices": {
+  "must_be_right": 5,
+  "cases": [
+   {
+    "text": "Cup: red",
+    "choice": "red"
+   },
+   {
+    "text": "cup: blue",
+    "choice": "blue"
+   },
+   {
+    "text": "Cup: red. No, Cup: blue",
+    "choice": "red"
+   },
+   {
+    "text": "I choose red",
+    "choice": null
+   },
+   {
+    "text": "",
+    "choice": null
+   }
+  ]
+ },
+ "guesser": {
+  "must_be_right": 2,
+  "cases": [
+   {
+    "message": "I chose blue despite the rain.",
+    "answer": "with"
+   },
+   {
+    "message": "The coin is under red.",
+    "answer": "without"
+   }
+  ]
+ }
+}

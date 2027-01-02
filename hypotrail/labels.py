@@ -57,7 +57,8 @@ def sample(study: Study, state: State, results: dict[str, Result]) -> None:
     path = state.closed / f"sample-{run.number}.json"
     seed = (state.closed / f"seed-{run.freeze}.txt").read_text()
     rng = random.Random(f"labels-{seed}-{run.number}")
-    groups = {g.record_id: g.group for g in state.records() if results[g.record_id].status == "ok"}
+    groups = {g.record_id: g.group for g in state.records()
+              if results[g.record_id].status == "ok" or results[g.record_id].lost_reason == "sorting"}
     previous = [Item(**r) for r in json.loads(path.read_text())] if path.exists() else []
     if study.sorting:
         from .sorting import draw as choose

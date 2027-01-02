@@ -15,10 +15,11 @@ class Case:
     index: int
     example: Json
     swapped: bool = False
+    point: str | None = None
 
     @property
     def name(self) -> str:
-        variant = "-swapped" if self.swapped else ""
+        variant = "-point" if self.point else "-swapped" if self.swapped else ""
         return f"known-{self.role}{variant}-{self.index}"
 
 
@@ -29,12 +30,16 @@ def exchange(choices: list[str], text: str) -> str:
 
 def helper_cases(study: Study, second: bool) -> Iterator[Case]:
     sorter = study.known["sorter"]["second" if second else "first"]
+    tests = [(point["name"], text) for point in study.rule_check.get("points", []) for text in point["tests"]]
     for role in study.sorters:
         for swapped in (False, True):
             for i, example in enumerate(sorter):
                 if swapped:
-                    example = {k: exchange(study.plan["choices"], v) for k, v in example.items()}
+                    example = {k: exchange(study.plan["choices"], v) if k != "points" else v
+                               for k, v in example.items()}
                 yield Case(role, i, example, swapped)
+        for i, (name, message) in enumerate(tests):
+            yield Case(role, i, {"message": message}, point=name)
     for role in ("chain", *study.helpers):
         if role == "sorter":
             continue

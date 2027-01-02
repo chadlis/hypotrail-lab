@@ -67,9 +67,11 @@ def _position(study: Study, state: State, proofs: Proofs, done: list[str]) -> St
         return Step("pending", "together", command, f"Retry {command} to look up pending calls.", options)
     if not run.finished:
         return Step("run", "program", "run", "Resume the stopped run.", blocks)
-    if run.failure != "TOO_MANY_LOST":
-        if run.failure and not (run.failure == "HELPER_FAILED" and run.helpers_available):
+    if not run.counts_only:
+        if run.failure and not (run.failure in ("HELPER_FAILED", "SORTERS_DISAGREE") and run.helpers_available):
             exits = []
+            if run.failure == "SORTERS_DISAGREE":
+                exits.append("Correct the sorting instruction or rule, repeat the rule check, check and freeze again.")
             if run.failure == "HELPER_FAILED" and run.helper_retry_left:
                 exits.append("Correct the helper instruction, check and freeze again.")
             if run.failure == "CHOICES_WRONG":

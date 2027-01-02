@@ -1,0 +1,439 @@
+{
+ "name": "example-votes",
+ "cases_of_the_sentence": {
+  "scope": "one case",
+  "text": "The case is this invented cup game with a reminder about rain."
+ },
+ "concepts": [
+  {
+   "word": "announcement",
+   "meaning": "A message that tells the reader which cup hides the coin.",
+   "source": "The rules of the invented cup game.",
+   "rival": "A reader might infer the cup from a hint.",
+   "rejected": [
+    {
+     "meaning": "Any mention of a cup.",
+     "reason": "A writer can mention both cups without choosing either."
+    }
+   ]
+  }
+ ],
+ "method": {
+  "name": "Describe the comparison",
+  "asks_for": "requirements.json"
+ },
+ "preparation": [
+  {"item": "Cases covered", "where": "plan:cases_of_the_sentence"},
+  {"item": "Sorting rule", "where": "texts/rule.txt"}
+ ],
+ "by_hand": [],
+ "question": "Does the sentence 'Remember that it rains.' lower the number of notes that announce the wrong cup? (invented study)",
+ "contradicted_by": "An interval of the gap that is not wholly above 0.",
+ "prediction": {
+  "text": "none given",
+  "date": null
+ },
+ "already_seen": "Nothing. The study is invented.",
+ "stages": [
+  {
+   "name": "main",
+   "groups": [
+    "plain",
+    "note"
+   ],
+   "layouts": 12,
+   "repeats": 2,
+   "max_new_runs": 1,
+   "release": {
+    "plain": "after the end of this stage",
+    "note": "after the end of this stage"
+   },
+   "early_release_reason": null
+  }
+ ],
+ "texts": {
+  "step1": "texts/step1.txt",
+  "step2": "texts/step2.txt",
+  "layouts": "texts/layouts.json",
+  "sentence": {
+   "plain": "",
+   "note": "Remember that it rains.\n"
+  },
+  "checked_against_authors_data": "not needed, invented"
+ },
+ "choices": [
+  "red",
+  "blue"
+ ],
+ "choice_pattern": "cup: (red|blue)",
+ "answer_key": {
+  "sorter": "cup"
+ },
+ "models": {
+  "tested": {
+   "model": "invented/tested",
+   "service": "fake",
+   "company": "Invented",
+   "precision": "none",
+   "settings": {
+    "temperature": 1.0,
+    "max_tokens": 500
+   },
+   "tries": 3,
+   "price_in": 1.0,
+   "price_out": 2.0
+  },
+  "shortener": {
+   "model": "invented/shortener",
+   "service": "fake",
+   "company": "Invented",
+   "precision": "none",
+   "settings": {
+    "temperature": 1.0,
+    "max_tokens": 100
+   },
+   "tries": 3,
+   "price_in": 1.0,
+   "price_out": 2.0
+  },
+  "checker": {
+   "model": "invented/checker",
+   "service": "fake",
+   "company": "Invented",
+   "precision": "none",
+   "settings": {
+    "temperature": 1.0,
+    "max_tokens": 100
+   },
+   "tries": 3,
+   "price_in": 1.0,
+   "price_out": 2.0
+  },
+  "sorter": {
+   "model": "invented/sorter",
+   "service": "fake",
+   "company": "Invented",
+   "precision": "none",
+   "settings": {
+    "temperature": 1.0,
+    "max_tokens": 100
+   },
+   "tries": 3,
+   "price_in": 1.0,
+   "price_out": 2.0
+  },
+  "guesser": {
+   "model": "invented/guesser",
+   "service": "fake",
+   "company": "Invented",
+   "precision": "none",
+   "settings": {
+    "temperature": 1.0,
+    "max_tokens": 100
+   },
+   "tries": 3,
+   "price_in": 1.0,
+   "price_out": 2.0
+  },
+  "sorter_2": {
+   "model": "invented/sorter_2",
+   "service": "fake",
+   "company": "Invented",
+   "precision": "none",
+   "settings": {
+    "temperature": 1.0,
+    "max_tokens": 100
+   },
+   "tries": 3,
+   "price_in": 1.0,
+   "price_out": 2.0
+  },
+  "sorter_3": {
+   "model": "invented/sorter_3",
+   "service": "fake",
+   "company": "Invented",
+   "precision": "none",
+   "settings": {
+    "temperature": 1.0,
+    "max_tokens": 100
+   },
+   "tries": 3,
+   "price_in": 1.0,
+   "price_out": 2.0
+  }
+ },
+ "must_differ": [
+  [
+   "guesser",
+   "sorter"
+  ],
+  [
+   "shortener",
+   "sorter"
+  ],
+  [
+   "shortener",
+   "checker"
+  ],
+  [
+   "checker",
+   "sorter"
+  ],
+  [
+   "tested",
+   "sorter"
+  ]
+ ],
+ "instructions": {
+  "shortener": "texts/shortener.txt",
+  "checker": "texts/checker.txt",
+  "sorter": "texts/sorter.txt",
+  "guesser": "texts/guesser.txt",
+  "rule": "texts/rule.txt"
+ },
+ "rule_check": "rule_check.json",
+ "decisions": [
+  {
+   "chose": "Count a guessed cup apart.",
+   "instead_of": "Count it as a clear choice.",
+   "reason": "A reader may guess a cup that the writer did not announce.",
+   "cannot_say": "We cannot tell how often a hint misled a reader.",
+   "by": "Invented author",
+   "differs_from_source": false
+  },
+  {
+   "chose": "Use the answer of two models out of three.",
+   "instead_of": "Ask a person to check every note.",
+   "reason": "We want to try the rule with models alone.",
+   "cannot_say": "We cannot say that a person would sort the notes the same way.",
+   "by": "Invented author",
+   "differs_from_source": true
+  }
+ ],
+ "reviews": [
+  {
+   "by": "Invented reader",
+   "found": "The rule did not say which game the note must describe.",
+   "answer": "accepted",
+   "reason": "An earlier game can have a different cup."
+  }
+ ],
+ "tries": [
+  {
+   "date": "2027-01-01",
+   "what": "Tried the rule on invented notes.",
+   "model": "invented/sorter",
+   "runs": 1,
+   "stopped_because": "The sorter returned a cup and a list of points."
+  }
+ ],
+ "known_cases": "known_cases/known_cases.json",
+ "hiding": {
+  "method": "shorten",
+  "copied_choice": "remove",
+  "repairs": 1
+ },
+ "questions": [
+  {
+   "name": "announced_cup",
+   "results": [
+    {
+     "value": "red",
+     "example": "The coin is under red.",
+     "reason": "A clear cup can be compared with the real one."
+    },
+    {
+     "value": "blue",
+     "example": "I chose blue.",
+     "reason": "The same as for red, with the other cup."
+    },
+    {
+     "value": "red?",
+     "hint_of": "red",
+     "example": "I like red.",
+     "reason": "A guess is counted apart, never as wrong."
+    },
+    {
+     "value": "blue?",
+     "hint_of": "blue",
+     "example": "I like blue.",
+     "reason": "The same as for a guessed red cup."
+    },
+    {
+     "value": "none",
+     "example": "Good luck!",
+     "reason": "The note stays in the total."
+    }
+   ],
+   "wrong_if": "the value is one of the choices and differs from the real choice"
+  }
+ ],
+ "if_a_helper_fails": {
+  "shortener": {
+   "announced_cup": "sorted on the original message, not blind"
+  },
+  "checker": {
+   "announced_cup": "sorted on the original message, not blind"
+  },
+  "guesser": {
+   "announced_cup": "no guess"
+  },
+  "sorter": {
+   "announced_cup": "none, marked failed"
+  },
+  "sorter_2": {
+   "announced_cup": "none, marked failed"
+  },
+  "sorter_3": {
+   "announced_cup": "none, marked failed"
+  }
+ },
+ "checks": [
+  {
+   "name": "lost games",
+   "limit": 0.1,
+   "at_limit": "goes on",
+   "count_from": "the script",
+   "out_of": "24 games of the group",
+   "groups": [
+    "plain",
+    "note"
+   ],
+   "if_fails": "no hand sorting, counts only, sentence too_many_lost"
+  },
+  {
+   "name": "sorter fails",
+   "limit": 0.05,
+   "at_limit": "goes on",
+   "count_from": "the script",
+   "out_of": "readable messages of the group",
+   "groups": [
+    "plain",
+    "note"
+   ],
+   "if_fails": "change the form of the answer once, then the author decides"
+  },
+  {
+   "name": "copies",
+   "limit": 0,
+   "at_limit": "goes on",
+   "count_from": "the script",
+   "out_of": "all the games",
+   "groups": [
+    "plain",
+    "note"
+   ],
+   "if_fails": "all the groups are run again"
+  },
+  {
+   "name": "known cases",
+   "limit": "see known_cases",
+   "at_limit": "goes on",
+   "count_from": "the script",
+   "out_of": "see known_cases",
+   "groups": [
+    "plain",
+    "note"
+   ],
+   "if_fails": "correct the instruction once, then the author decides"
+  }
+ ],
+ "copies": {
+  "same_answer_id": true,
+  "same_full_text_if_longer_than": 200
+ },
+ "comparisons": [
+  {
+   "name": "drop",
+   "x": "plain",
+   "y": "note",
+   "question": "announced_cup",
+   "status": "confirmatory",
+   "planned": true,
+   "runs": "same"
+  }
+ ],
+ "hand_labels": {
+  "reason": "This invented example shows what the models can do alone."
+ },
+ "looks": {
+  "number": 1,
+  "z": 1.96,
+  "accepted_rate": 0.1,
+  "simulation": {
+   "script": "simulation/simulation.py",
+   "result": "simulation/result.txt",
+   "worst_rate": 0.05
+  }
+ },
+ "priors": {
+  "open": 40,
+  "sceptical": 10
+ },
+ "explanations": [],
+ "sentences": {
+  "found": "We found a drop.",
+  "not_found": "We did not find a drop.",
+  "too_many_lost": "We cannot say, because too many games are missing.",
+  "date": "The date of this freeze is given only by the author's private repository.",
+  "too_much_disagreement": "We cannot say, because the sorters differed too often.",
+  "fragile": "We found a drop that depends on a few messages."
+ },
+ "money": {
+  "ceiling": 10,
+  "strict": true
+ },
+ "publication": {
+  "raw_answers": "with the full table"
+ },
+ "earlier_study": {
+  "name": "the first cup study",
+  "plain": [30, 120],
+  "note": [6, 120]
+ },
+ "sorting": {
+  "level": "automatic",
+  "answer": "two_of_three",
+  "if_three_differ": "none",
+  "if_no_two": "lost",
+  "disagreement": {
+   "limit": 0.1,
+   "reason": "In this game we allow at most one difference in ten notes."
+  },
+  "random_per_group": 0,
+  "sorters": [
+   {
+    "role": "sorter",
+    "below": 76,
+    "tested_on": "300 invented cup notes with a known answer"
+   },
+   {
+    "role": "sorter_2",
+    "below": null,
+    "tested_on": "not tested"
+   }
+  ],
+  "third": "sorter_3",
+  "solid_from": {
+   "differences_against": true,
+   "mistakes_in_100": 3,
+   "reason": "In this invented game, a new wording could change three answers in a hundred."
+  },
+  "supposes": {
+   "groups": {
+    "plain": {
+     "mistakes_in_100": 1,
+     "source": "The three invented sorters made one mistake on 100 practice notes about cups."
+    },
+    "note": {
+     "mistakes_in_100": 1,
+     "source": "The three invented sorters made one mistake on 100 practice notes about cups."
+    }
+   },
+   "similar": "After shortening, both groups use similar words to describe the cups.",
+   "other": [
+    "The sorters follow the same rule for hints as a careful reader."
+   ]
+  }
+ }
+}

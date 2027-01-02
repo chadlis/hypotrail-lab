@@ -37,8 +37,10 @@ class InspectMock:
         fixture = study.known["sorter"]["first"][0]
         self.message: str = fixture["message"]
         key = study.plan["answer_key"]["sorter"]
-        confidence = {"confidence": 90} if study.sorting else {}
-        default = json.dumps({key: fixture["answer"], **confidence})
+        extra: Json = {"confidence": 90} if study.sorting else {}
+        if study.rule_check:
+            extra["points"] = []
+        default = json.dumps({key: fixture["answer"], **extra})
         self.defaults = {
             **dict.fromkeys(study.sorters, default),
             "namer": json.dumps({"words": []}),
@@ -53,7 +55,9 @@ class InspectMock:
                 role = "sorter" if case.role == "chain" else case.role
                 prompt = study.instruction(role, example["message"], example.get("hidden_message", ""))
                 if role in study.sorters:
-                    answer = {key: example["answer"], **confidence}
+                    answer = {key: example.get("answer", fixture["answer"]), **extra}
+                    if study.rule_check:
+                        answer["points"] = [case.point] if case.point else example.get("points", [])
                     if study.shorten and case.role == "chain":
                         first = study.instruction("shortener", example["message"])
                         self.answers["shortener", first] = json.dumps({"short": example["message"], "clue_needed": "no"})

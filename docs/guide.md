@@ -10,7 +10,7 @@ For your own study. The [README](../README.md) gives the idea and a first demo. 
 | Command | What it does | Main options |
 | --- | --- | --- |
 | `next` | Says what to do now, and who does it | `--show` or `--done` for a step done by hand |
-| `check` | Finds gaps in the plan, gives the highest cost | |
+| `check` | Finds gaps in the plan, gives the highest cost | `--sentences` to try the conclusions on invented results, without saving anything or calling a model |
 | `freeze` | Locks the plan | `--remote` trail repository, `--seen` what you already know |
 | `run` | Plays the games | `--provider` |
 | `measure` | Hides the clues, sorts the messages | `--provider` |
@@ -55,10 +55,20 @@ Copy the closest example:
 | `studies/example` | Hiding words | A model, then a person |
 | `studies/example-short` | Shortening | A model, then a person |
 | `studies/example-auto` | Shortening | Models only |
+| `studies/example-votes` | Shortening | Two models out of three |
 
 - **Files:** only `plan.json`, `functions.py` and the files named in the plan. `functions.py` can import the standard library and `hypotrail`.
-- **Second program:** `tests/second.py` is for the examples. Write your own, without using the first calculation.
+- **Second program:** `tests/second.py` is for the examples. Write your own, without using the first calculation. For `two_of_three`, read the votes and also return `fewest` (null without a drop) and `against_low` (the lower end with differences counted against the drop).
 - **Coding agent:** copy the two files of `guide/` into your project folder.
+
+The plan can also keep these records. A missing record gives a warning.
+
+| Field | What to keep |
+| --- | --- |
+| `decisions` | What you chose, what you ruled out and why. Give what you can no longer say in `cannot_say`. Mark changes from the source with `differs_from_source`. |
+| `reviews` | Who found what, whether you accepted or refused it, and why |
+| `tries` | Date, trial, model, number of runs and why you stopped. Use `[]` if you tried nothing. |
+| `rule_check` | A JSON file like [this one](../studies/example-votes/rule_check.json). Have someone look for notes with two readings before the first freeze, in at most three passes. Record both readings and when you chose one. |
 
 After a freeze, you can still change something:
 
@@ -98,12 +108,17 @@ A message is **flagged** if a model is not confident enough, gives no answer or 
 | Field | Meaning |
 | --- | --- |
 | `sorters` | The models. Each flags a message when its confidence is under `below`. |
-| `third` | A model that reads only the flagged messages. Its answer counts. |
+| `answer` | `main` (default) or `two_of_three` |
+| `third` | With `main`, this model reads flagged messages and its answer counts. With `two_of_three`, `sorter_3` reads only when the first two give different answers or just one answers. |
+| `if_three_differ` | With `two_of_three`, give a value that never counts as wrong. Set `if_no_two` to `lost` for missing votes. A person who sorts the message saves it. |
+| `disagreement` | Give a `limit` and a `reason`. Among messages both models answered, how often can just one of them say a wrong choice? Count both groups together. |
 | `random_per_group` | We recommend 50 to 100 with `random`. It is 0 for the other levels. |
 | `supposes` | What you assume. For `automatic` and `flagged`: the rate of mistakes in each group, and its source. |
-| `solid_from` | If fewer mistakes than this can erase the result, it is called `fragile`. |
+| `solid_from` | A drop is `fragile` below `mistakes_in_100`. Set `differences_against` to `true` if it must also survive counting every difference against the drop. |
 
 `below` and `solid_from` have no good default. Choose them for your models and your task.
+
+For unclear points, put `{points}` in the sorter instruction. Each sorter sees the names and when they apply. Ask for the names in a list called `points`. Give each point that could change the count its own `tests`, separate from the known cases. A poor score on these tests gives a warning.
 
 <details>
 <summary>Use the sorting in another project</summary>
@@ -140,6 +155,10 @@ See a full example: [PDF](example-report.pdf) or [Markdown](example-report.md). 
 | --- | --- |
 | `copied_choice` | Lost a copied line |
 | `hand_wrong_if_kept` | Wrong by hand, without those that lost a copied line |
+| `copied_line` | What happens if no message that lost the line counts as wrong |
+| `sorting.fewest` | Fewest mistakes in one group that would erase the drop |
+| `sorting.against` | Differences counted as wrong only in the second group |
+| `rule_check.effects` | Limits for notes where any model named a point. The worst case for all points counts each note once. |
 | `words_removed` | Lost other words |
 | `with_mark` | Show `[...]`, and also count as not blind |
 | `not_blind` | May still show their group |
@@ -181,6 +200,8 @@ With `publication.raw_answers` set to `never`, the messages and calls stay priva
 | `PROVIDER_STOPPED` | Check your access and settings, then repeat |
 | `PENDING` | Repeat. If it stays, add `--give-up --reason "Connection dropped"`. The call then counts at its highest cost. |
 | `HELPER_FAILED` | A model failed the known cases or too many messages. Correct its instruction or the rule, then freeze again. |
+| `SORTERS_DISAGREE` | Correct the sorter instruction or rule once. Add a pass to the rule check, check and freeze again, then repeat `measure`. This alone keeps the comparison confirmatory. |
+| `TOO_MUCH_DISAGREEMENT` | The limit was passed again. Use `report --final` for the counts alone. |
 | `TOO_MANY_LOST` | Too many games without an answer. No conclusion is possible. |
 | `PROGRAMS_DISAGREE` | The two calculations differ. Find the mistake first. |
 | `SECRET` | At the release, read the listed messages in `work/closed`. If all are safe, repeat with `--accept FINGERPRINT` for each. |

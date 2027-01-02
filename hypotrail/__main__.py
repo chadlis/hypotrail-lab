@@ -19,15 +19,15 @@ from .report import report
 from .run import run_games
 from .study import Freeze, Json, Refusal, State, Study, require_no, rows
 from .trail import Trail
-from .validation import open_fields, sorting_fields, validate
+from .validation import open_fields, record_fields, sorting_fields, validate, warnings
 
 
 def check_plan(root: Path, state: State) -> tuple[Study, Json]:
     try:
         study = Study(root)
-        require_no(validate(study))
+        require_no(validate(study, first_freeze=not state.freezes))
         check_files(study)
-        return study, estimate(study, bool(state.runs and state.runs[-1].helper_failures))
+        return study, estimate(study, bool(state.runs and state.runs[-1].second_cases))
     except Refusal:
         raise
     except (Exception, SystemExit):
@@ -45,7 +45,7 @@ def check(study: Study, state: State, trail: Trail, data: Json) -> tuple[str, st
     ceiling = study.plan["money"]["ceiling"]
     if ceiling is not None and data["highest_cost"] is not None and data["highest_cost"] > ceiling:
         message += " The highest cost is above the ceiling."
-    return "DONE", message, data
+    return "DONE", " ".join([message, *warnings(study.plan)]), data
 
 
 def choice_correction(study: Study, previous: Path) -> bool:
@@ -73,6 +73,28 @@ def choice_correction(study: Study, previous: Path) -> bool:
             and any(play(original, c["text"]) != c["choice"] for c in cases))
 
 
+def check_revision(study: Study, previous: Path, old: Json, alarm: bool) -> None:
+    before = json.loads((previous / old["rule_check"]).read_bytes()) if "rule_check" in old else {}
+    if alarm:
+        original = copy(study)
+        original.plan, original.files, original.rule_check = old, Study.read_files(previous), before
+        if original.instruction("sorter", "{message}") == study.instruction("sorter", "{message}"):
+            raise Refusal("PLAN_INCOMPLETE", "Correct the sorter instruction or rule after the alarm.")
+        passes = before.get("passes", [])
+        current = study.rule_check.get("passes", [])
+        if (passes or current) and (current[:len(passes)] != passes or len(current) <= len(passes)):
+            raise Refusal("PLAN_INCOMPLETE", "Add a new pass to the rule check after the alarm.")
+    earlier = {p["name"]: p for p in before.get("points", [])}
+    for point in study.rule_check.get("points", []):
+        prior = earlier.get(point["name"])
+        if prior:
+            history = prior.get("changed", []).copy()
+            if prior["chosen"] != point["chosen"]:
+                history.append({k: prior[k] for k in ("chosen", "reason", "chosen_at")})
+            if any(row not in point.get("changed", []) for row in history):
+                raise Refusal("PLAN_INCOMPLETE", "Keep each earlier choice, reason and hour in changed.")
+
+
 def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -> tuple[str, str, Json]:
     files = study.fingerprints()
     problems = []
@@ -85,14 +107,21 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
     require_no(problems)
     number = len(state.freezes) + 1
     changes: list[str] = []
+    alarm_fix = False
     if state.freezes:
         previous = state.freezes[-1].files
+        old = json.loads((state.closed / "plan.json").read_text())
         changes = sorted(k.rstrip("/") for k in files.keys() | previous.keys()
                          if files.get(k) != previous.get(k))
         if "plan.json" in changes:
-            old = json.loads((state.closed / "plan.json").read_text())
             changes.remove("plan.json")
             changes += sorted(k for k in old.keys() | study.plan.keys() if old.get(k) != study.plan.get(k))
+        if changes and state.runs and state.runs[-1].failure == "TOO_MUCH_DISAGREEMENT":
+            raise Refusal("STAGE_CLOSED", "The disagreement limit was exceeded twice. Keep the frozen plan.")
+        alarm = bool(state.runs and state.runs[-1].revision == state.runs[-1].alarm_revision)
+        check_revision(study, trail.root / f"freeze-{number - 1}", old, alarm)
+        paths = study.plan["instructions"]
+        alarm_fix = alarm and set(changes) <= {paths["rule"], paths["sorter"], study.plan.get("rule_check")}
     trail.record("freeze", reason=args.reason, seen=args.seen, remote=args.remote, number=number)
     seed = args.seed if args.seed is not None else secrets.randbits(128)
     (state.closed / f"seed-{number}.txt").write_text(str(seed))
@@ -108,11 +137,11 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
                       and set(changes) <= helpers)
         reader_fix = (set(changes) == {"choice_pattern", study.plan["known_cases"]}
                       and choice_correction(study, trail.root / f"freeze-{number - 1}"))
-        run.exploratory |= not (reader_fix or helper_fix)
+        run.exploratory |= not (reader_fix or helper_fix or alarm_fix)
         if "choice_pattern" in changes:
             run.finished = False
         # A new seed alone must not grant a retry on the helper cases.
-        if {"instructions", *paths.values()}.intersection(changes):
+        if {"instructions", "rule_check", study.plan.get("rule_check"), *paths.values()}.intersection(changes):
             run.helper_revision = number
         run.measured = False
         run.decision, run.look = "", 0
@@ -122,7 +151,32 @@ def freeze(args: argparse.Namespace, study: Study, state: State, trail: Trail) -
     return "DONE", "Study frozen.", {"freeze": f"freeze-{number}"}
 
 
+def check_unfrozen(root: Path, state: State) -> None:
+    """Diagnose missing fields without executing an unchecked functions.py."""
+    plan = json.loads((root / "plan.json").read_bytes())
+    if not isinstance(plan, dict):
+        return
+    try:
+        if "sorting" in plan and (missing := sorting_fields(plan)):
+            raise Refusal("PLAN_INCOMPLETE", f"Check {missing}.")
+        if any(k in plan for k in ("rule_check", "decisions", "reviews", "tries")):
+            files = Study.read_files(root)
+            record = json.loads(files[plan["rule_check"]]) if "rule_check" in plan else {}
+            known = json.loads(files[plan["known_cases"]])
+            template = files[plan["instructions"]["sorter"]].decode()
+            missing = record_fields(plan, record, known, template, first_freeze=not state.freezes)
+            if missing:
+                raise Refusal("PLAN_INCOMPLETE", f"Check {missing}.")
+    except (AttributeError, ValueError, LookupError, TypeError, OverflowError):
+        raise Refusal("PLAN_INCOMPLETE", "Check the plan and its records.") from None
+
+
 def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
+    if args.command == "check" and args.sentences:
+        from .conclusion import preview
+        study, _ = check_plan(args.study, State.load(args.work, repair=False))
+        examples = preview(study)
+        return "DONE", "\n\n".join(examples.values()), {"sentences": examples}
     state = State.load(args.work)
     estimate_data: Json = {}
     if args.command in ("check", "next"):
@@ -137,11 +191,8 @@ def execute(args: argparse.Namespace) -> tuple[str, str, Json]:
             study = Study(args.study, state.checked, "NOT_CHECKED")
         except Refusal as error:
             if error.code == "NOT_CHECKED":
-                # Check the assumptions without executing an unchecked functions.py.
                 with suppress(OSError, ValueError, LookupError, TypeError, OverflowError):
-                    plan = json.loads((args.study / "plan.json").read_bytes())
-                    if isinstance(plan, dict) and "sorting" in plan and (missing := sorting_fields(plan)):
-                        raise Refusal("PLAN_INCOMPLETE", f"Check {missing}.") from None
+                    check_unfrozen(args.study, state)
             raise
     elif not state.freezes:
         raise Refusal("NOT_FROZEN", "Freeze the study first.")
@@ -231,6 +282,8 @@ def arguments() -> argparse.Namespace:
     options.add_argument("--accept", action="append", default=[], metavar="FINGERPRINT")
     for command in ("check", "freeze", "run", "measure", "label", "report"):
         sub = commands.add_parser(command, parents=[paths, options], allow_abbrev=False)
+        if command == "check":
+            sub.add_argument("--sentences", action="store_true")
         if command in ("run", "measure"):
             sub.add_argument("--give-up", action="store_true")
         if command == "label":
@@ -252,7 +305,7 @@ def main() -> int:
         try:
             args = arguments()
             try:
-                if args.command != "next":
+                if args.command != "next" and not getattr(args, "sentences", False):
                     args.work.mkdir(parents=True, exist_ok=True)
                 directory = os.open(args.work, os.O_RDONLY | os.O_DIRECTORY)
             except FileNotFoundError:

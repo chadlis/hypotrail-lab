@@ -26,6 +26,11 @@ def reply(call: dict[str, Any], attempt: int) -> dict[str, Any]:
         answer: dict[str, Any] = {"cup": cup + ("?" if "I like" in message else "")}
         if "confidence" in prompt:
             answer["confidence"] = 90
+        if '"points"' in prompt:
+            old = "old-cup" in prompt and ("Last time" in message or "last game" in message)
+            answer["points"] = ["old-cup"] if old else []
+            if old:
+                answer["cup"] = "none"
         text = json.dumps(answer)
     return {"status": "ok", "text": text, "reasoning": "private-" + call["call_id"],
             "model": call["model"], "company": call["company"], "tokens_in": 9, "tokens_out": 4}
