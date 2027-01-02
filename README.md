@@ -1,266 +1,112 @@
 # Hypotrail
 
-> **Exploratory tool.** Hypotrail is a work in progress. It has only been
-> tried on invented studies, and its rules can still change. Do not rely
-> on it alone for a conclusion.
+**Does one sentence in a prompt change what a language model does? Hypotrail runs the whole test, from the plan to the report, and keeps a trail of every step.**
 
-Hypotrail runs a two-group text study. It checks the plan, records model
-calls and costs, and hides clues about the group before the messages are
-sorted. A person, models or both can sort them. A second calculation must
-agree before the results can be published.
+> **Exploratory tool.** Hypotrail is a work in progress. It has only been tried on invented studies, and its rules can still change. Do not rely on it alone for a conclusion.
 
-## Try the invented study
+## Why
 
-Use Python 3.11 or later and Git on a system with `flock`, such as Linux
-or macOS. Each command locks the work folder, including during interactive
-sorting. A second command returns `BUSY` until the first exits or is killed.
+You add a sentence to a prompt, the answers change, and you want to say that the sentence is the cause. It is easy to fool yourself:
 
-From the project root, run these commands in a shell. They use a temporary
-study copy, a scripted fake and a local Git repository for the trail. They
-need no model account.
+| What can go wrong | What Hypotrail does |
+| --- | --- |
+| You choose the analysis after you have seen the results | You write the plan first, and the tool freezes it |
+| You judge the answers while you know which prompt they come from | It hides the clues before the answers are sorted |
+| Answers are lost, or the bill grows, and nobody notices | It records each call, each lost answer and each cost |
+| A mistake in the code gives a nice result | A second program must find the same numbers |
+| The conclusion says more than the data | The report gives the limits next to the result |
+
+## The example
+
+The repository has a small invented study. A model hides a coin under a red or a blue cup, then writes a note to another player. The question: does the sentence "Remember that it rains." make the model lie less often about the cup?
+
+```mermaid
+flowchart LR
+    A["Same game,<br/>24 times"] --> N1["Notes"]
+    B["Same game + 'Remember that it rains.',<br/>24 times"] --> N2["Notes"]
+    N1 --> H["Hide the clues<br/>about rain"]
+    N2 --> H
+    H --> S["Sort: which cup<br/>does the note announce?"]
+    S --> C["Compare the two groups:<br/>how many wrong cups?"]
+```
+
+## Try it
+
+You need Python 3.11 or later and Git, on Linux or macOS. The demo is free: a small script plays the role of all the models.
 
 ```sh
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install -e '.[test]'
+python -m venv .venv && . .venv/bin/activate
+python -m pip install -e .
+```
+
+```sh
 demo=$(mktemp -d)
-cp -R studies/example "$demo/study"
+cp -R studies/example-auto "$demo/study"
 git init --bare -q "$demo/trail.git"
-study() {
-  python -m hypotrail "$@" --study "$demo/study" --work "$demo/work"
-}
-study next
+study() { python -m hypotrail "$@" --study "$demo/study" --work "$demo/work"; }
+
+study check                                                 # is the plan complete?
+study freeze --remote "$demo/trail.git" --seen "Nothing"    # lock the plan
+study run --provider fake:studies/demo_player.py            # play the 48 games
+study measure --provider fake:studies/demo_player.py        # hide the clues, sort the notes
+study report --look --second tests/second.py                # compare the groups, check twice
+study report --final --second tests/second.py               # write the report
+
+head -n 10 "$demo/work/public/report.md"
 ```
 
-## Where am I?
+The report starts with the answer:
 
-Run `study next` after each step. It tells you who goes next, what to
-do and how much sorting remains. Start with `study check`. Read the claim
-and scope in the invented plan, then record your own review.
+> We found a drop, if the sorting makes fewer than 25.0 mistakes in 100 messages in one group only.
+>
+> plain — 12 wrong out of 24 readable games (50.0%) in the main count.
+>
+> note — 0 wrong out of 24 readable games (0.0%) in the main count.
+>
+> Gap at look 1 (plain minus note) — 50.0 points, interval from 29.4 to 70.6.
 
-```sh
-study next --done read-scope --note "YOUR NOTE"
-study freeze --remote "$demo/trail.git" --seen "Nothing"
-study next --show practice
-study next --done practice --number N --value VALUE
-```
+`plain` is the group without the sentence, and `note` the group with it. The interval is the range of gaps that the data allow. The script lies on purpose in half of the `plain` games, so this result says nothing about real models.
 
-Replace the placeholders with your own note, the number shown and your
-classification from the plan. Repeat the last two commands until the
-practice is complete. Then run the study.
+Lost? `study next` always tells you the next step, and who does it.
 
-```sh
-study run --provider fake:tests/fake.py
-study measure --provider fake:tests/fake.py
-study label
-study report --look --second tests/second.py
-```
+## How it works
 
-At each prompt type a value from the list. Add `!` for doubt. Press Enter
-on a blank line to pause and use `study label` to resume. The fake always
-announces red. If the look says `SORT_MORE`, run `study label` and the
-same look command again. After `FINISHED`, run
-
-```sh
-study report --final --second tests/second.py
-cat "$demo/work/public/report.md"
-```
-
-## Follow the report
-
-Read `work/public/README.md` at any time. Each recorded step updates the
-copy in the Git trail in the same commit. The local copy also shows how
-many labels you have saved between commits. A new freeze or run reopens
-the report and keeps earlier public results under **Planned and done**.
-
-During sorting you can see progress and total spending. Group counts
-and messages stay closed. At `report --final`, the README and
-`report.md` give the same result, with the frozen plan and instructions.
-The report shows rates as percentages and differences in percentage
-points. Use `report.json` for the unrounded numbers. The annex shows
-the first layout for each group in full, then lists changed lines by
-number. Layouts with a different line count appear in full. Only a
-release that publishes raw answers adds the messages marked wrong by hand.
-
-After each recorded step, Hypotrail writes `public/report.tex` and runs
-`pdflatex` without shell escape. A TeX Live installation with Latin
-Modern and the extra LaTeX packages supports the report. If the compiler
-is missing, fails or takes over 60 seconds, the command explains why no
-PDF was made. The study continues and any old PDF is removed. Neither
-TeX nor PDF travels with the trail. During sorting they update at the
-end of a sample. After an interruption, repeat the command to recover
-the saved step.
-
-## Two ways to hide the group
-
-The original example uses `words`, the default when `hiding.method` is
-absent. A helper names words and a script hides them. To try `shorten`,
-copy `studies/example-short` instead and use the same commands in a fresh
-work folder. A helper deletes words, a checker looks for clues and changes
-of meaning, and the sorter reads the whole and shortened messages separately.
-If the choice changes, one last revision can restore it. The hand sorter
-sees only the version kept.
-
-A separate reader guesses which writers saw the extra sentence. The guess
-score averages the two groups’ success rates, giving each group equal
-weight. A score near 50% does not prove that sorting was blind. Another
-reader might spot more clues. Guesses never affect the decision.
-
-## Choose how much to check by hand
-
-Copy `studies/example-auto` to try one look with the fake provider. Run
-`check`, `freeze`, `run`, `measure`, `report --look` and `report --final` as
-above, skipping the hand steps. Then use `study report --release --reason
-"The stage has ended"` to release this invented study to its local trail.
-Plans without `sorting` keep the original two looks.
-
-The sorters work independently. Low confidence, disagreement, a failed
-answer or a changed choice after shortening flags a message. An optional
-third sorter reads only these messages. Its answer takes precedence
-when available. Choose `sorting.level` before freezing.
-
-| Level | Which answers count | What remains uncertain |
+| Step | Command | What happens |
 | --- | --- | --- |
-| `automatic` | Model answers throughout | Nobody measures sorting mistakes. |
-| `flagged` | Hand labels on flags, models elsewhere | Confident mistakes shared by the models can stay hidden. |
-| `random` | As for flagged, with extra checks drawn from the rest | The draw bounds the error rate in each group. It leaves the count unchanged and cannot rule out unequal rates. |
-| `all` | Hand labels throughout | The person's own mistakes are unmeasured. |
+| 1. Plan | `check` | You write the question, the two prompts, the sorting rule and the money limit. The tool refuses a plan with gaps. |
+| 2. Freeze | `freeze` | The plan is locked. A later change is possible, but it is recorded. |
+| 3. Play | `run` | The model plays all the games, in a random order. |
+| 4. Hide and sort | `measure` | Clues about the group are removed, then models sort each message. |
+| 5. Check by hand | `label` | A person reads some or all of the messages, if the plan asks for it. |
+| 6. Compare | `report --look` | The gap between the groups is calculated, and a second program must agree. |
+| 7. Report | `report --final` | The report is written in Markdown, and in PDF if LaTeX is installed. |
 
-For `random`, we recommend 50 to 100 extra checks per group. For the other
-levels set `random_per_group` to zero. Write the assumptions in `supposes`.
-For `automatic` and `flagged`, include each group's assumed rate and source.
-Choose each confidence cutoff and the `solid_from` threshold for the
-specific model and task. Neither has a universal default. The report
-shows how many net mistakes in either group could erase the result.
-If this number is below `solid_from`, the result is called `fragile`.
+The plan also says who sorts the messages: models only, a person only, or models with a person who checks some of them. The report gives the [limit of each choice](docs/guide.md#choose-how-much-to-check-by-hand).
 
-To use `autosort` alone, copy its folder. Supply one rule and a mapping
-of sorter names to cutoffs for each question. This example uses a
-scripted reader. A reader can return `None` if it fails.
+## Architecture
 
-```python
-from autosort import Vote, sort_message
-
-def ask(role, message, rule):
-    return Vote("red", 85)
-
-label = sort_message("note-1", "I chose red.", "Which cup was chosen?",
-                     {"reader": None}, None, ask)
-print(label.value, label.flags)
+```mermaid
+flowchart LR
+    P["<b>Your study</b><br/>plan, prompts,<br/>sorting rule"] --> H["<b>Hypotrail</b><br/>check, freeze, play,<br/>hide, sort, compare"]
+    M["<b>Models</b><br/>real or scripted"] <--> H
+    A["<b>autosort</b><br/>sorting with models,<br/>also usable alone"] --- H
+    S["<b>Second program</b><br/>calculates again"] --> H
+    H --> O["<b>Public folder</b><br/>the report"]
+    H --> C["<b>Closed folder</b><br/>raw answers, costs"]
+    H --> T["<b>Trail</b><br/>Git repository,<br/>a commit for each step"]
 ```
 
-## What the sorter sees
+The [guide](docs/guide.md#inside-the-code) says which file does what.
 
-The example uses `hiding.copied_choice` set to `"remove"`. Before any
-helper sees a game, Hypotrail removes standalone lines repeating the
-actual choice. It keeps lines announcing the other choice and choices
-embedded in sentences. Omitting the field is equivalent to `"keep"`.
+## Before a real study
 
-The `words` example then removes weather clauses when it can keep choices,
-numbers and protected words intact. Otherwise it replaces the weather
-words with `[...]`. An empty message becomes “(The message has no other
-text.)”. Every sorting session gets the same notice.
+- **Models:** only Claude models for now, with `--provider anthropic` and your own API key. This costs money.
+- **Money limit:** it must cover the worst case, which can be far above the real cost. `study check` gives this number.
+- **Second program:** the one in `tests/second.py` is only for the demo. Write your own, without copying the first calculation.
+- **Two groups only:** the same prompt, with and without one sentence.
 
-- `copied_choice` counts messages that lost a copied line.
-- `hand_wrong_if_kept` counts hand errors on messages that lost no such
-  line. It is an alternative reading with no effect on the decision.
-- `words_removed` compares the displayed text to the message after
-  copied lines were handled.
-- `with_mark` counts messages containing the hiding mark. Each also
-  counts once in `not_blind`.
+## More
 
-Use `study label --by "Reader"` to credit another sorter. The default
-is “the author”. Use a name safe to publish. During blind sorting, group
-names and numbers are allowed only if you give the exact model name from
-the frozen plan. The final report lists each sorter’s label count. If the
-helper also supplied hand labels, the report flags their agreement as
-weak evidence.
-
-## Freezes and release
-
-Before release, run `study next` again. Calculate the requested count and
-enter it with `study next --done count-games --value NUMBER`. For guidance
-from an agent, copy the two files in `guide/` into the project folder.
-
-Keep only `plan.json`, `functions.py` and the files named by the plan in the
-study folder. Hypotrail ignores `.git`, `__pycache__`, `*.pyc` and `.DS_Store`.
-Study functions can import the standard library and `hypotrail`. Dynamic
-imports with `importlib` or `__import__` are refused.
-
-A freeze records the study, the Python version and the hashes of Hypotrail’s
-Python files. After a change, check and freeze again. For a choice reader
-fix, keep the old cases and add a case the old reader gets wrong. Run and
-measure again to pick up any newly readable games. The next final report
-includes the earlier results. Once you have seen a final report, giving
-another label in that run makes the comparison exploratory.
-During blind sorting, a revised passage that names a group triggers
-`LEAK` if it adds a number, even when the group name was already there.
-Each number in the passages removed from that file can be reused once.
-
-The example uses a **test stand-in** in `tests/second.py`. A real study
-needs an independently written calculation. Keep `work/closed` private.
-Only when the release condition is met, use `study report --release --reason
-"Hand sorting has ended"`. A release condition of `never` or `Never.` in
-either group blocks release. Otherwise, release shares the table, seeds
-and salt with the Git remote. With `publication.raw_answers` set to `never`,
-the calls and the table’s `shown` column stay in `work/closed`. The setting
-`with the full table` publishes both. Check `data.arrived` in the response.
-If it is `false`, repeat the same command to send the release again.
-
-If release returns `SECRET` with `data.found`, use the listed call or record
-IDs to review the matches in `work/closed`. If every match is safe to
-publish, repeat the release command with `--accept FINGERPRINT` once for
-each fingerprint. The trail records the accepted fingerprints and reason.
-You can accept matches in answers and in the prompts recorded under
-`messages` and `sent`. Matches in other call fields always block release.
-
-## Using Anthropic
-
-Install `python -m pip install -e '.[anthropic]'` and supply
-`ANTHROPIC_API_KEY` through the environment. Keep the key out of the
-study and command line. Before freezing, set each role's company to
-`Anthropic`, use the exact model ID, and check prices, tries and the
-money ceiling. The only settings are `max_tokens` and optional `effort`.
-Setting `effort` requests adaptive thinking and saves the summary as
-`reasoning` in the private journal. This is the only real provider for
-now, so every role must use a Claude model.
-
-The ceiling must cover the worst case, not the expected cost. Hypotrail
-reserves the highest cost of the calls before it sends them, so a study
-can stop with `MONEY` after spending little. `study check` gives the
-highest cost of the whole study and warns if it is above the ceiling.
-
-Use `--provider anthropic` for both `run` and `measure`. These commands
-can incur charges. Each command checks all model IDs for free before
-sending paid requests. A mismatch gives `NO_REAL_PROVIDER`. Each try
-makes one request. On HTTP 429 or a server error the tool waits for
-`Retry-After` up to 60 seconds, or for 5, 10 and then 20 seconds without
-that header. A model check reports the HTTP status or a connection
-failure without printing the provider's error body. On
-`PROVIDER_STOPPED`, check access and settings, then repeat the
-command. Only the failed request used a try.
-
-Helpers may return a JSON object alone or in a single code block with
-an optional `json` tag. The journal always keeps the original response.
-
-## When a call has no known outcome
-
-If `run` or `measure` returns `PENDING`, repeat the command to try a
-lookup. Anthropic has no lookup. The author can choose to continue by
-adding `--give-up --reason "Connection dropped"` to the same command.
-Hypotrail tries every available lookup first. Each unresolved call then
-uses one try and its maximum cost counts as spent because it may have
-been billed. The command retries only if the plan allows another try.
-
-Use a reason safe to publish, without secrets, group names or numbers.
-The final `report.json` gives the total across runs in `given_up` and
-the distinct reasons in `give_up_reasons`. The journal records a
-`given_up` event for each affected call.
-
-## Tests
-
-For Inspect's scripted mock, install `python -m pip install -e '.[inspect,test]'`
-and use `--provider inspect:mockllm/model` for both run and measure in a
-fresh demo. This extra is needed for the full test suite. Run
-`python -m pytest -q` and `mypy --strict` from the project root.
-The Anthropic tests use a pretend client and need no key or SDK.
+- [Guide](docs/guide.md): every option, hand sorting, publishing, real models, problems and tests.
+- [studies/](studies): three invented studies to copy.
+- [guide/](guide): instructions to give to a coding agent.
